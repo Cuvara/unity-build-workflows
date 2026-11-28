@@ -235,7 +235,7 @@ on:
         type: boolean
 
       cache-gradle:
-        description: Cache Gradle caches/wrapper (docker lane, Android only). Best-effort.
+        description: Cache Gradle caches/wrapper (Android, local build engine on GitHub-hosted runners only). Best-effort.
         required: false
         default: true
         type: boolean
@@ -954,7 +954,7 @@ jobs:
             Library-${{ inputs.platform }}-
             Library-
 
-      # ── Step 6b: Cache Gradle (Android, native lane only) ──────────────────
+      # ── Step 6b: Cache Gradle (Android, native lane, GitHub-hosted only) ───
       # Best-effort — cache misses/failures never fail the build.
       #
       # NOT on the docker lane. Unity runs Gradle inside the container, with
@@ -965,8 +965,16 @@ jobs:
       # Eight seconds a build for nothing, and a step name that told anyone
       # reading it that Gradle was cached when it was not. Library/ is cached
       # separately and does cover Bee's output.
+      #
+      # NOT on self-hosted runners either. Their ~/.gradle already persists on
+      # the machine, so restoring it only downloads what is already there, and
+      # the key never repeats: hashFiles('**/*.gradle*') covers the .gradle
+      # files Unity regenerates under Library/ and mainTemplate.gradle, so it
+      # changes every run, never hits exactly, and every post step uploads a
+      # new, bigger entry (measured: ~2 GB down and up per build, entries
+      # growing 1.05 -> 1.96 GiB, the repo's 10 GB cache budget nearly full).
       - name: Cache Gradle
-        if: ${{ inputs.cache-gradle == true && inputs.platform == 'Android' && inputs.build-engine != 'docker' && steps.ios-guard.outputs.blocked != 'true' }}
+        if: ${{ inputs.cache-gradle == true && inputs.platform == 'Android' && inputs.build-engine != 'docker' && runner.environment == 'github-hosted' && steps.ios-guard.outputs.blocked != 'true' }}
         continue-on-error: true
         uses: actions/cache@v4
         with:
