@@ -193,6 +193,17 @@ def test_the_gradle_cache_is_not_on_the_docker_lane():
     assert "build-engine != 'docker'" in condition, condition
 
 
+def test_the_gradle_cache_is_not_on_self_hosted_runners():
+    """A self-hosted runner keeps ~/.gradle on disk, and the key hashes the
+    .gradle files Unity regenerates under Library/, so it changes every run:
+    each build downloaded ~2 GB it already had and uploaded a new, bigger
+    entry until the repo's cache budget was nearly full."""
+    step = _step("Cache Gradle")
+    assert step is not None
+    condition = str(step["if"])
+    assert "runner.environment == 'github-hosted'" in condition, condition
+
+
 def test_the_library_cache_is_still_on_the_docker_lane():
     """The one cache that does work here — removing it would cost far more
     than the Gradle step ever did."""
