@@ -361,7 +361,7 @@ the corresponding cache.
 | Variable | Default | Notes |
 |---|---|---|
 | `CACHE_LIBRARY_ENABLED` | `true` | Caches Unity's `Library/` folder between runs. Uploads/downloads via GitHub Actions cache. Per run, the `cache-library` input of `unity-pipeline.yml` (`auto` \| `true` \| `false`) overrides it; `auto` uses this variable. On a self-hosted runner a multi-GB download can be slower than the import it saves, or time out (`Failed to restore`), so `false` is often the faster choice there. |
-| `CACHE_GRADLE_ENABLED` | `true` | Caches Gradle dependencies for Android builds (docker lane only). |
+| `CACHE_GRADLE_ENABLED` | `true` | Caches Gradle dependencies for Android builds (`BUILD_ENGINE=local` on GitHub-hosted runners only; skipped on the docker lane and on self-hosted runners, whose `~/.gradle` persists). |
 | `CACHE_ADDRESSABLES_ENABLED` | `true` | Caches built Addressables content (docker lane only). |
 | `CACHE_NUGET_ENABLED` | `true` | Caches NuGet packages (docker lane only). |
 
@@ -379,8 +379,9 @@ CACHE_NUGET_ENABLED=true
 > copy is already warm. **Set `CACHE_LIBRARY_ENABLED=false` when using
 > `RUNNER_TYPE=self-hosted`.**
 >
-> The same applies to `CACHE_GRADLE_ENABLED` when the self-hosted runner uses
-> `BUILD_ENGINE=local` (Gradle caches persist in the user's home directory).
+> The Gradle cache step is skipped on self-hosted runners whatever
+> `CACHE_GRADLE_ENABLED` says (Gradle caches persist in the user's home
+> directory); setting it to `false` there only makes that explicit.
 > The docker-lane caches (`CACHE_ADDRESSABLES_ENABLED`, `CACHE_NUGET_ENABLED`)
 > are only active when `BUILD_ENGINE=docker`.
 

@@ -10,6 +10,19 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
 
 ## [Unreleased]
 
+### Fixed
+
+- **The Gradle cache no longer runs on self-hosted runners.** The `Cache
+  Gradle` step in `reusable-build-platform.yml` now also requires
+  `runner.environment == 'github-hosted'`. A self-hosted runner keeps
+  `~/.gradle` on disk, and the key (`hashFiles('**/*.gradle*')`) covers the
+  `.gradle` files Unity regenerates under `Library/` and `mainTemplate.gradle`,
+  so it changed every run: each Android build downloaded ~2 GB it already had
+  and its post step uploaded a new, ever-bigger entry (1.05 → 1.96 GiB),
+  filling the repository's 10 GB cache budget, and one post step hung for
+  20+ minutes. The `cache-gradle` input description no longer says
+  "docker lane", which the step has never run on.
+
 ### Documentation
 
 - **`docs/INCREMENTAL_BUILDS.md`** (new): how self-hosted runners keep
