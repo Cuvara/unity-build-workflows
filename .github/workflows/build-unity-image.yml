@@ -182,8 +182,19 @@ jobs:
           UNITY_VERSION: ${{ steps.unity-version.outputs.unity-version }}
           VARIANT: ${{ matrix.variant }}
         run: |
+          # Unity 6.6+ requests 1 GiB of /dev/shm; Docker's default is 64 MB.
+          # Every run that starts unity-editor takes the shared default.
+          DEFAULTS_FILE="config/unity-build-defaults.json"
+          SHM_SIZE="$(jq -r '.dockerShmSize // empty' "${DEFAULTS_FILE}")"
+          if [ -z "${SHM_SIZE}" ]; then
+            echo "::error::dockerShmSize is missing from ${DEFAULTS_FILE}. Unity 6.6+ needs --shm-size of at least 1 GiB in a container."
+            exit 1
+          fi
+          echo "Docker shm size: ${SHM_SIZE}"
+
           echo "Running container smoke test for ${IMAGE_TAG}..."
           docker run --rm \
+            --shm-size="${SHM_SIZE}" \
             --entrypoint /bin/bash \
             "$IMAGE_TAG" \
             -c "unity-editor -version && echo 'Unity smoke test passed.'"
@@ -197,15 +208,15 @@ jobs:
           echo "Validating variant: ${VARIANT}"
           case "$VARIANT" in
             android)
-              docker run --rm --entrypoint /bin/bash "$IMAGE_TAG" \
+              docker run --rm --shm-size="${SHM_SIZE}" --entrypoint /bin/bash "$IMAGE_TAG" \
                 -c "unity-editor -quit -batchmode -nographics -buildTarget Android -version 2>/dev/null && echo 'Android target OK.'"
               ;;
             webgl)
-              docker run --rm --entrypoint /bin/bash "$IMAGE_TAG" \
+              docker run --rm --shm-size="${SHM_SIZE}" --entrypoint /bin/bash "$IMAGE_TAG" \
                 -c "unity-editor -quit -batchmode -nographics -buildTarget WebGL -version 2>/dev/null && echo 'WebGL target OK.'"
               ;;
             linux)
-              docker run --rm --entrypoint /bin/bash "$IMAGE_TAG" \
+              docker run --rm --shm-size="${SHM_SIZE}" --entrypoint /bin/bash "$IMAGE_TAG" \
                 -c "unity-editor -quit -batchmode -nographics -buildTarget Linux64 -version 2>/dev/null && echo 'Linux target OK.'"
               ;;
           esac

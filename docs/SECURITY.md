@@ -75,6 +75,12 @@ Containers run with:
 - No Docker socket mount (`/var/run/docker.sock`)
 - No host networking (unless justified)
 
+Editor containers also pass `--shm-size` (from `dockerShmSize` in
+`config/unity-build-defaults.json`, `1025m`): Unity 6.6+ needs 1 GiB of
+`/dev/shm`. It sizes a tmpfs and grants no capability or privilege, so it does
+not relax any of the restrictions above. See
+[DOCKER_BUILD.md](DOCKER_BUILD.md#shared-memory-devshm).
+
 ### No Docker-in-Docker
 
 Unity build containers do not run Docker inside Docker. The CI runner manages Docker; the container runs Unity only.
