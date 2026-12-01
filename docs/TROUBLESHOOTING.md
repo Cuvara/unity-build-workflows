@@ -67,6 +67,22 @@ Common errors and their fixes for the Docker-mandatory Unity CI/CD platform.
 4. For Professional/Plus licenses, ensure `UNITY_EMAIL` and `UNITY_PASSWORD` are also set
 5. License files expire — regenerate if older than 2 years
 
+### License activation fails in a container on Unity 6.6+
+
+**Error:** a license activation error (e.g. `No valid Unity Editor license found`)
+from a containerized editor on Unity 6.6 or later, with valid `UNITY_LICENSE`,
+`UNITY_EMAIL` and `UNITY_PASSWORD`.
+
+**Cause:** the container's `/dev/shm` is too small. Unity 6.6+ requests 1 GiB;
+Docker's default is 64 MB, and the editor reports it as a licensing failure.
+
+**Fix:** pass `--shm-size` to `docker run`. The toolkit's own runs read it from
+`dockerShmSize` in `config/unity-build-defaults.json` (`1025m`);
+`run_unity_container.py` takes `--shm-size` to override it.
+`game-ci/unity-builder@v5` and `game-ci/unity-test-runner@v4.3.2` pass it
+themselves. A manual `docker run` must add `--shm-size=1025m` — see
+[DOCKER_BUILD.md](DOCKER_BUILD.md#shared-memory-devshm).
+
 ### Machine count exceeded
 
 **Error:** `License activation failed: Machine count exceeded`
@@ -106,7 +122,7 @@ Common errors and their fixes for the Docker-mandatory Unity CI/CD platform.
 
 **Fix:**
 - Always use `scripts/docker/run_unity_container.py` which sets `--user` automatically
-- Never run `docker run` manually without `--user`
+- Never run `docker run` manually without `--user` (nor, for a Unity 6.6+ editor, without `--shm-size=1025m`)
 - Fix existing root-owned files: `sudo chown -R $(id -u):$(id -g) Builds/`
 
 ---
