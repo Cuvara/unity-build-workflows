@@ -136,6 +136,12 @@ on:
         default: true
         type: boolean
 
+      clean-build:
+        description: Delete the Library folder before the tests (clean-build / BUILD_CLEAN). Off keeps a self-hosted runner's Library between runs.
+        required: false
+        default: false
+        type: boolean
+
       test-fail-fast:
         description: |
           Best-effort fail-fast toggle. No test matrix exists today (single job runs
@@ -290,23 +296,35 @@ jobs:
           echo "After:"; df -h / | tail -1
 
       # ── 2. Checkout ───────────────────────────────────────────────────────────
+      # clean: false — the checkout's own `git clean -ffdx` would delete the
+      # project's Library/ on a self-hosted runner, so every test run paid a
+      # full reimport. "Clean workspace" below cleans instead.
       - name: Checkout
         uses: actions/checkout@v4
         with:
           lfs: true
+          clean: false
           submodules: ${{ inputs.submodule-auth == 'ssh' && 'false' || 'recursive' }}
 
-      # The toolkit, right after the project checkout (which would clean it
-      # away if it came first), for the submodule fetch and the native
-      # lanes' Unity preflight and test runner.
+      # The toolkit, right after the project checkout, for the workspace
+      # clean, the submodule fetch and the native lanes' Unity preflight and
+      # test runner.
       - name: Checkout toolkit
-        if: ${{ inputs.submodule-auth == 'ssh' || (inputs.build-engine == 'local' && (runner.os == 'Windows' || runner.os == 'macOS')) }}
         uses: actions/checkout@v4
         with:
           repository: ${{ inputs.toolkit-repo }}
           ref: ${{ inputs.toolkit-ref }}
           path: .toolkit
           clean: false
+
+      # Resets the tree, keeping Library/ (and .toolkit) unless clean-build.
+      # scripts/common/clean_workspace.sh, shared with the build job.
+      - name: Clean workspace
+        shell: bash
+        env:
+          CLEAN_BUILD: ${{ inputs.clean-build }}
+          PROJECT_PATH: ${{ inputs.project-path }}
+        run: bash .toolkit/scripts/common/clean_workspace.sh
 
       - name: Fetch submodules over SSH
         if: ${{ inputs.submodule-auth == 'ssh' }}
@@ -333,6 +351,19 @@ jobs:
               )
             }}
           restore-keys: Library-test-${{ inputs.test-mode }}-
+
+      # unity-test-runner v4.3.2 forwards a fixed list of env vars into Docker;
+      # arbitrary step env (including UNITY_MCP_KEEP_CONNECTED) is dropped.
+      # Build a thin local image so Unity itself receives this setting.
+      - name: Build Unity test image (disable Unity MCP reconnects)
+        if: ${{ inputs.build-engine == 'docker' }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          docker build --pull \
+            --build-arg UNITY_VERSION='${{ inputs.unity-version }}' \
+            --tag 'unityci/editor-mcp-disabled:${{ inputs.unity-version }}' \
+            .toolkit/.github/docker/unity-test
 
       # ── 4a. Run tests — Docker lane (EditMode) ────────────────────────────────
       # game-ci/unity-test-runner handles activation via UNITY_LICENSE+EMAIL+PASSWORD.
@@ -371,6 +402,8 @@ jobs:
           projectPath:   ${{ inputs.project-path }}
           unityVersion:  ${{ inputs.unity-version }}
           testMode:      EditMode
+          customImage:   unityci/editor-mcp-disabled:${{ inputs.unity-version }}
+          customParameters: -testCategory "!LiveBackend"
           artifactsPath: test-results/EditMode
           # Empty unless asked for: supplying a token is what makes the action
           # attempt a check run, and the attempt fails on a read-only token.
@@ -395,6 +428,8 @@ jobs:
           projectPath:   ${{ inputs.project-path }}
           unityVersion:  ${{ inputs.unity-version }}
           testMode:      PlayMode
+          customImage:   unityci/editor-mcp-disabled:${{ inputs.unity-version }}
+          customParameters: -testCategory "!LiveBackend"
           artifactsPath: test-results/PlayMode
           # Empty unless asked for: supplying a token is what makes the action
           # attempt a check run, and the attempt fails on a read-only token.

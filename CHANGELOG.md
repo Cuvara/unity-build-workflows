@@ -10,6 +10,40 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
 
 ## [Unreleased]
 
+### Documentation
+
+- **`docs/INCREMENTAL_BUILDS.md`** (new): how self-hosted runners keep
+  `Library/` between runs since 7.1.1, the recommended `BUILD_CLEAN` /
+  `CACHE_*_ENABLED` settings, forcing a clean build for one run or every run,
+  keeping each runner on one build target with a runner policy, how to check it
+  in the logs, and measured timings. Linked from the docs index, README,
+  `REPOSITORY_VARIABLES.md`, `CONSUMER_SETUP.md`, `TROUBLESHOOTING.md` and the
+  Windows / macOS runner guides.
+- `GITHUB_ACTIONS_BUILD_RUNBOOK.md`: `clean-build: auto` follows `BUILD_CLEAN`
+  for every build type; it never meant "clean for release".
+- `SELF_HOSTED_WINDOWS_RUNNER.md` §8.6: the `Library` path includes the
+  project folder.
+
+## [7.1.1] — 2026-11-02
+
+### Fixed
+
+- **Incremental builds no longer re-import the whole project on self-hosted
+  runners.** The project checkout in `reusable-build-platform.yml` and
+  `reusable-unity-tests.yml` used `actions/checkout`'s default `clean: true`,
+  whose `git clean -ffdx` deleted `<project>/Library/` at the start of every
+  run. `BUILD_CLEAN=false` was silently ignored: each build and test run paid a
+  full asset import, script compile, shader compile, Burst and IL2CPP build
+  (about 3.5 minutes of import alone on a mid-size project). Both jobs now check
+  out with `clean: false` and run the new `scripts/common/clean_workspace.sh`,
+  which resets tracked files and removes every untracked file except
+  `<project>/Library/` and `.toolkit/`; with `clean-build: true` it removes
+  `Library/` as well. The tests job gains a `clean-build` input, passed from
+  the resolved `BUILD_CLEAN`. GitHub-hosted runners start empty, so nothing
+  changes there.
+
+## [7.1.0] — 2026-10-26
+
 ### Added
 
 - **Release / iOS can promote a build that is already on App Store Connect.**
@@ -32,6 +66,10 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
   `auto` (`ARTIFACT_STORAGE=firebase` → `app-store-connect`). Existing callers
   are unchanged. See `docs/IOS_RELEASE.md`.
 
+## [7.0.4] — 2026-10-26
+
+### Added
+
 - **Individual App Store Connect API keys.** A user added to one app can now
   upload to TestFlight with their own individual key (App Store Connect → Edit
   Profile → Individual API Key), no Admin-created team key needed: leave
@@ -40,6 +78,20 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
   unset GitHub secret arrives as "") into `issuer_id: nil` and logs which kind
   of key it uses. The issuer inputs of `ios-testflight` and
   `ios-asc-submit-review` are optional. See `docs/IOS_SIGNING.md` § Step 3.
+
+## [7.0.3] — 2026-10-23
+
+### Fixed
+
+- Check out the toolkit at `toolkit-ref` for Docker Unity test jobs and build the MCP-disabled test image from the toolkit checkout, so callers do not need the toolkit's Docker files in their own workspace.
+
+## [7.0.2] — 2026-10-23
+
+### Fixed
+
+- Pass `UNITY_MCP_KEEP_CONNECTED=false` into the Unity test container and exclude `LiveBackend` tests from routine EditMode and PlayMode runs.
+
+---
 
 ## [7.0.1] — 2026-10-08
 
