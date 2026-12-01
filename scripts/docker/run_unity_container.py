@@ -21,6 +21,7 @@ Usage:
     [--image-variant android] \\
     [--image-digest sha256:...] \\
     [--cache-mode safe] \\
+    [--shm-size 1025m] \\
     [--release-mode] \\
     [--dry-run]
 
@@ -45,6 +46,24 @@ from typing import Dict, List, Optional, Tuple
 CACHE_SCHEMA_VERSION = "v1"
 DEFAULT_REGISTRY_HOST = "ghcr.io"  # Hostname only; org/namespace is --image-namespace (required)
 DEFAULT_TIMEOUT = 3600  # seconds
+
+# ── Shared memory (/dev/shm) size for Unity editor containers ──────────────
+#
+# Unity 6.6+ editors request 1 GiB of /dev/shm at startup. Docker's default is
+# 64 MB, and the failure does not say "shm": it surfaces as a licence
+# activation error. Every `docker run` that starts a Linux Unity editor
+# therefore passes --shm-size, and the value has ONE source of truth: the
+# "dockerShmSize" key of config/unity-build-defaults.json (the workflows read
+# the same key). FALLBACK_SHM_SIZE is used only when that file cannot be read
+# (e.g. the script was copied out of the toolkit checkout); a readable config
+# without the key is an error, raised when a command is built.
+DEFAULTS_CONFIG_PATH = (
+    Path(__file__).resolve().parent.parent.parent / "config" / "unity-build-defaults.json"
+)
+SHM_SIZE_CONFIG_KEY = "dockerShmSize"
+FALLBACK_SHM_SIZE = "1025m"
+# Docker size syntax (units.RAMInBytes): <number>[b|k|m|g|t|p][i][b], no space.
+_SHM_SIZE_RE = re.compile(r"^(\d+(?:\.\d+)?)([kKmMgGtTpP]?[iI]?[bB]?)$")
 
 # Platforms that must not run through this Docker-invocation path.
 #
@@ -88,6 +107,58 @@ def _abort(message: str, exit_code: int = 1) -> None:
 
 def _log(message: str) -> None:
     print(f"[run_unity_container] {message}", flush=True)
+
+
+def load_default_shm_size(config_path: Path = DEFAULTS_CONFIG_PATH) -> str:
+    """
+    Return the shared /dev/shm size from config/unity-build-defaults.json.
+
+    An unreadable or unparseable file yields FALLBACK_SHM_SIZE. A readable
+    file without a string "dockerShmSize" yields "" so that validate_shm_size()
+    rejects it when a command is built, instead of silently using a copy.
+    """
+    try:
+        with open(config_path, encoding="utf-8") as f:
+            config = json.load(f)
+    except (OSError, ValueError):
+        return FALLBACK_SHM_SIZE
+    value = config.get(SHM_SIZE_CONFIG_KEY) if isinstance(config, dict) else None
+    return value.strip() if isinstance(value, str) else ""
+
+
+def validate_shm_size(value: Optional[str]) -> str:
+    """Return a non-empty, positive Docker size string, or raise ValueError."""
+    text = (value or "").strip()
+    match = _SHM_SIZE_RE.match(text)
+    if not match or float(match.group(1)) <= 0:
+        raise ValueError(
+            f"Invalid Docker shm size {value!r}: expected a positive size such as "
+            f"'{FALLBACK_SHM_SIZE}' or '2g'. Unity 6.6+ needs at least 1 GiB of "
+            f"/dev/shm; set \"{SHM_SIZE_CONFIG_KEY}\" in {DEFAULTS_CONFIG_PATH.name} "
+            "or pass --shm-size."
+        )
+    return text
+
+
+def _shm_size_arg(value: str) -> str:
+    """argparse type for --shm-size: same validation as the shared default."""
+    try:
+        return validate_shm_size(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc))
+
+
+def shm_size_flag(override: Optional[str] = None) -> str:
+    """
+    The single `--shm-size=<value>` token for any `docker run` that starts a
+    Unity editor. Uses *override* when given, else DEFAULT_SHM_SIZE.
+    """
+    value = override if override is not None else DEFAULT_SHM_SIZE
+    return f"--shm-size={validate_shm_size(value)}"
+
+
+# Resolved once at import; tests patch this to prove a missing value fails.
+DEFAULT_SHM_SIZE = load_default_shm_size()
 
 
 def _sanitize_volume_name(s: str) -> str:
@@ -201,6 +272,10 @@ def _validate_image(docker: str, image_ref: str, args: argparse.Namespace) -> No
         "--image-ref", image_ref,
         "--target-platform", args.target_platform,
     ]
+    # Forward an explicit --shm-size so the validator's editor probe uses the
+    # same value as the build; otherwise both read the shared default.
+    if getattr(args, "shm_size", None):
+        cmd += ["--shm-size", args.shm_size]
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
         if result.stdout:
@@ -338,6 +413,12 @@ def _build_docker_command(
         cmd += ["--cpus", str(args.cpus)]
     if args.memory:
         cmd += ["--memory", args.memory]
+
+    # ── Shared memory (Unity 6.6+ requests 1 GiB of /dev/shm) ──────────────
+    # Always emitted: the value comes from config/unity-build-defaults.json
+    # (dockerShmSize) unless --shm-size overrides it. An empty or invalid
+    # value raises ValueError rather than dropping the flag.
+    cmd += [shm_size_flag(getattr(args, "shm_size", None))]
 
     # ── Container timeout ─────────────────────────────────────────────────
     timeout = args.container_timeout or DEFAULT_TIMEOUT
@@ -553,6 +634,15 @@ Examples:
                         help="CPU limit for the container (e.g. 4.0)")
     parser.add_argument("--memory",
                         help="Memory limit for the container (e.g. 8g)")
+    parser.add_argument("--shm-size", dest="shm_size", type=_shm_size_arg, default=None,
+                        help=(
+                            "Size of the container's /dev/shm, in Docker size syntax "
+                            "(e.g. 1025m, 2g). Unity 6.6+ requests 1 GiB; Docker's "
+                            "default is 64 MB and the failure surfaces as a licence "
+                            "activation error. Default: \"dockerShmSize\" in "
+                            "config/unity-build-defaults.json "
+                            f"(currently {DEFAULT_SHM_SIZE or 'unset'})."
+                        ))
     # Directories for structured log and report output (wired by the action's
     # setup-dirs step and forwarded here so the script can write artefacts to
     # the correct host paths).  Optional: defaults keep previous behaviour.
