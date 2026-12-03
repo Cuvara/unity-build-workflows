@@ -1,0 +1,143 @@
+# sync-iap-products.yml — put a project's in-app products on Google Play and the App Store.
+#
+# The project keeps its products in one CSV. This workflow compares it with both
+# stores (`check`, the default, writes nothing) or brings the stores in line with
+# it (`apply`). It never deletes a product: one that is not in the CSV is only
+# reported. The logic is scripts/iap/sync_iap_products.py; the CSV columns, the
+# store set-up and the limits are in docs/IAP_PRODUCTS.md.
+#
+# Caller: templates/consumer-40-sync-iap-products.yml
+#
+# Outputs: the run summary, and the artifact `iap-products` (iap-products.json).
+
+name: Sync IAP products
+
+on:
+  workflow_call:
+    inputs:
+      csv-path:
+        description: >-
+          Product CSV in the caller's repository. `{version}` in it is replaced
+          by `version`, or by the active version read from `version-file`.
+        required: true
+        type: string
+      app-id:
+        description: Android package name / iOS bundle ID. Both stores use the same one. A product's store ID is `<app-id>.<Id>`.
+        required: true
+        type: string
+      mode:
+        description: check = compare only. apply = write to the stores.
+        required: false
+        default: 'check'
+        type: string
+      store:
+        description: both, google or apple.
+        required: false
+        default: 'both'
+        type: string
+      version:
+        description: Value for `{version}` in csv-path. Empty = read it from version-file.
+        required: false
+        default: ''
+        type: string
+      version-file:
+        description: Text file of the caller's repository (e.g. a Unity .asset) with a `<version-key>:` line. Only read when csv-path has `{version}` and version is empty.
+        required: false
+        default: ''
+        type: string
+      version-key:
+        description: Key of the active version in version-file.
+        required: false
+        default: 'currentBlueprintVersion'
+        type: string
+      apply-environment:
+        description: GitHub Environment of a run that writes. Give it required reviewers to have every write approved. A check uses none.
+        required: false
+        default: 'production'
+        type: string
+      toolkit-repo:
+        description: Toolkit repository (owner/repo) the sync script comes from.
+        required: false
+        default: 'Sparkore/unity-build-workflows'
+        type: string
+      toolkit-ref:
+        description: Toolkit ref the sync script comes from. Use the same ref as `uses:`.
+        required: false
+        default: 'v7'
+        type: string
+    secrets:
+      GOOGLE_PLAY_SERVICE_ACCOUNT_JSON:
+        description: Service account key (JSON). Needed for Google Play.
+        required: false
+      APP_STORE_CONNECT_KEY_ID:
+        description: App Store Connect API key ID. Needed for the App Store.
+        required: false
+      APP_STORE_CONNECT_ISSUER_ID:
+        description: Issuer ID of a team key. Empty for an individual key.
+        required: false
+      APP_STORE_CONNECT_PRIVATE_KEY:
+        description: The .p8 key, as text or Base64.
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    name: ${{ inputs.mode }} ${{ inputs.store }}
+    # Always a clean GitHub machine: no Unity is needed, and the store keys stay off the shared build machines.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: ${{ inputs.mode == 'apply' && inputs.apply-environment || '' }}
+    # Two runs must not write at the same time, and a run that writes is never cut short.
+    concurrency:
+      group: sync-iap-products-${{ inputs.app-id }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout product data
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            *.csv
+            ${{ inputs.version-file || '*.csv' }}
+
+      - name: Checkout toolkit
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.toolkit-repo }}
+          ref: ${{ inputs.toolkit-ref }}
+          path: .toolkit
+          persist-credentials: false
+          sparse-checkout: scripts/iap
+
+      - name: Sync
+        shell: bash
+        env:
+          MODE: ${{ inputs.mode }}
+          STORE: ${{ inputs.store }}
+          APP_ID: ${{ inputs.app-id }}
+          CSV_PATH: ${{ inputs.csv-path }}
+          CSV_VERSION: ${{ inputs.version }}
+          VERSION_FILE: ${{ inputs.version-file }}
+          VERSION_KEY: ${{ inputs.version-key }}
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: |
+          set -Eeuo pipefail
+          python3 .toolkit/scripts/iap/sync_iap_products.py \
+            --mode "$MODE" --store "$STORE" --app-id "$APP_ID" \
+            --csv "$CSV_PATH" --version "$CSV_VERSION" --version-file "$VERSION_FILE" --version-key "$VERSION_KEY" \
+            --json iap-products.json --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iap-products
+          path: iap-products.json
+          if-no-files-found: ignore
+          retention-days: 30

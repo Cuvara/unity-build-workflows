@@ -73,6 +73,7 @@ Runs are in `Cuvara/NDCUnityTemplate`.
 | Steam upload itself | No Steam account, app or depot for this project | Everything up to the upload is runtime verified with Valve's public test ids (app `480`), which were set for the runs above and removed afterwards. `steamcmd +run_app_build` has never executed. |
 | iOS promotion to App Store Connect | No macOS runner, no App Store credentials | Same. |
 | Android publish to Google Play | No `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` | The guard in front of the upload *is* runtime verified — it refused to proceed without credentials. The upload itself is not. |
+| In-app products on Google Play and the App Store (`sync-iap-products.yml`) | Never run with store credentials | Tested offline against fake stores shaped like the published API schemas. The first `check` is the first real proof. |
 | WebGL deploy to hosting | No Cloudflare Pages project configured | Verification and validation are runtime verified; the deploy step is not. |
 
 ## Defects these runs found

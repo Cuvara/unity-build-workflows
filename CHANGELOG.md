@@ -10,6 +10,16 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
 
 ## [Unreleased]
 
+### Added
+
+- **In-app products from a CSV.** New reusable workflow
+  `sync-iap-products.yml` (script `scripts/iap/sync_iap_products.py`, caller
+  template `templates/consumer-40-sync-iap-products.yml`) compares a project's
+  product CSV with Google Play and the App Store and, with `mode: apply`,
+  creates and updates the products. `check` is the default, nothing is ever
+  deleted, and a write runs in the `production` environment. Consumables only.
+  Tested offline; not yet run against a real store. See `docs/IAP_PRODUCTS.md`.
+
 ### Fixed
 
 - **The Gradle cache no longer runs on self-hosted runners.** The `Cache

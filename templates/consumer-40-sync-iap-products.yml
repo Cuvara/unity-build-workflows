@@ -1,0 +1,74 @@
+# ────────────────────────────────────────────────────────────────────────────
+# 40-sync-iap-products.yml — Sync / IAP products
+#
+# Puts the real-money products of the project's CSV on Google Play and the
+# App Store. The CSV is the only source: do not edit prices or texts there.
+#
+#   check   reads both stores and lists the differences. Writes nothing. Default.
+#   apply   creates and updates the products, then reads the stores again.
+#
+# It never deletes a product. Set `csv-path` (and `version-file`, when the CSV
+# is in a folder per data version) to your project's files.
+# CSV columns and store set-up: docs/IAP_PRODUCTS.md of the toolkit.
+# ────────────────────────────────────────────────────────────────────────────
+
+name: Sync / IAP products
+run-name: "IAP products · ${{ inputs.mode }} · ${{ inputs.store }} ${{ inputs.request-id }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "SAFETY · check = only compare. apply = write to the stores"
+        required: false
+        default: 'check'
+        type: choice
+        options: ['check', 'apply']
+
+      store:
+        description: "GENERAL · Store to compare or update"
+        required: false
+        default: 'both'
+        type: choice
+        options: ['both', 'google', 'apple']
+
+      version:
+        description: "GENERAL · Data version, e.g. 1.2.0 (blank = the active version)"
+        required: false
+        default: ''
+        type: string
+
+      app-id:
+        description: "GENERAL · Package name / bundle ID (blank = ANDROID_PACKAGE_NAME variable)"
+        required: false
+        default: ''
+        type: string
+
+      request-id:
+        description: "INTERNAL · Set by the Unity editor to find its run. Leave blank"
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    name: Sync
+    uses: Sparkore/unity-build-workflows/.github/workflows/sync-iap-products.yml@v7
+    secrets:
+      GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+      APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+    with:
+      # Same ref as `uses:` above — the workflow and the script it runs
+      # have to come from the same version.
+      toolkit-ref: 'v7'
+      csv-path: 'Assets/Resources/BlueprintData/{version}/IapProduct.csv'
+      version-file: 'Assets/Resources/GameConfigs/BlueprintConfig.asset'
+      mode: ${{ inputs.mode }}
+      store: ${{ inputs.store }}
+      version: ${{ inputs.version }}
+      app-id: ${{ inputs.app-id || vars.ANDROID_PACKAGE_NAME }}
