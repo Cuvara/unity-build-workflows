@@ -128,6 +128,7 @@ if [ -n "${TEST_MODE}" ]; then
   # the workspace. On Windows the editor is a native program and argument
   # conversion is off (above), so it gets a C:/ path, not /c/.
   case "${RESULTS_DIR}" in /*|[A-Za-z]:*) ;; *) RESULTS_DIR="${PWD}/${RESULTS_DIR}" ;; esac
+  NO_RESULT=0
   for MODE in "${MODES[@]}"; do
     OUT="${RESULTS_DIR}/${MODE}"
     OUT_ARG="${OUT}"
@@ -144,8 +145,15 @@ if [ -n "${TEST_MODE}" ]; then
     RC=0
     run_unity "${OUT}/Editor.log" "${TEST_ARGS[@]}" || RC=$?
     [ "${RC}" -eq 0 ] || echo "::warning::${MODE} tests exited with code ${RC}"
+    # 0 = passed, 2 = some failed: the parsed results decide. Any other code
+    # without a results file is a crash or a run that never started, and the
+    # results of the other mode must not hide it.
+    if [ "${RC}" -ne 0 ] && [ "${RC}" -ne 2 ] && [ ! -f "${OUT}/results.xml" ]; then
+      echo "::error title=Unity ${MODE} tests did not finish::Unity stopped with code ${RC} before it wrote results. The reason is at the end of ${MODE}/Editor.log in the test artifact."
+      NO_RESULT=1
+    fi
   done
-  exit 0
+  exit "${NO_RESULT}"
 fi
 
 ARGS=(-batchmode -nographics -quit -projectPath "${PROJECT}")

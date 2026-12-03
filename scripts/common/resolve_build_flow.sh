@@ -1075,6 +1075,10 @@ case "${EVENT_NAME}" in
           skipped_platforms+=("iOS: manual-only, not included in 'All'")
         fi
         ;;
+      None)
+        # The CI lane (templates/consumer-01-ci.yml) started by hand: validation
+        # and tests, no player. Every build_* flag keeps its "false".
+        ;;
       "")
         log_error "platform is empty. Choose a platform, a comma-separated list, or All."
         exit 1
