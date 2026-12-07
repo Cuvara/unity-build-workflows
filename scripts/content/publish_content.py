@@ -195,12 +195,13 @@ class CcdStorage:
         return bool(entry) and int(entry.get("content_size", -1)) == size
 
     def put(self, key, body, ctype, cache):
-        payload = {"path": key, "content_hash": hashlib.md5(body).hexdigest(),
+        payload = {"content_hash": hashlib.md5(body).hexdigest(),
                    "content_size": len(body), "content_type": ctype, "signed_url": True}
         entry = self._entry(key)
         if entry is None:
-            created = self._call("POST", f"{self.base}/entries/", payload)
+            created = self._call("POST", f"{self.base}/entries/", {"path": key, **payload})
         else:
+            # Updating by path: CCD refuses a `path` field in the body (400 "found unknown field: path").
             created = self._call("PUT", f"{self.base}/entry_by_path/?path={urllib.parse.quote(key, safe='')}", payload)
         signed_url = created.get("signed_url")
         if not signed_url:

@@ -11,6 +11,7 @@ import io
 import json
 import sys
 import urllib.error
+import urllib.parse
 from pathlib import Path
 
 import pytest
@@ -41,10 +42,11 @@ class FakeResponse:
 class FakeNet:
     """Records requests; `existing` maps a URL substring to a Content-Length for HEAD hits."""
 
-    def __init__(self, existing=None, fail_host=None):
+    def __init__(self, existing=None, fail_host=None, ccd_existing=()):
         self.requests = []
         self.existing = existing or {}
         self.fail_host = fail_host
+        self.ccd_existing = ccd_existing   # path fragments CCD already has an entry for
 
     def __call__(self, request, timeout=None):
         self.requests.append(request)
@@ -58,7 +60,12 @@ class FakeNet:
                     return FakeResponse(200, headers={"Content-Length": str(size)})
             raise urllib.error.HTTPError(url, 404, "nf", {}, io.BytesIO())
         if "ccd/management" in url and method == "GET":
+            if any(urllib.parse.quote(f, safe="") in url for f in self.ccd_existing):
+                return FakeResponse(200, json.dumps({"entryid": "e1", "content_size": 1}).encode())
             raise urllib.error.HTTPError(url, 404, "nf", {}, io.BytesIO())
+        if "ccd/management" in url and method == "PUT" and "path" in json.loads(request.data):
+            # Like CCD: an update by path refuses a `path` field in the body.
+            raise urllib.error.HTTPError(url, 400, "found unknown field: path", {}, io.BytesIO())
         if "ccd/management" in url:
             return FakeResponse(200, json.dumps({"signed_url": "https://upload.example/x"}).encode())
         return FakeResponse(200)
@@ -144,6 +151,15 @@ def test_ccd_uploads_through_signed_url(tmp_path, monkeypatch):
     assert len(signed) == 4   # bundle, catalog .bin, .hash, report
     creates = [r for r in net.requests if r.get_method() == "POST" and r.full_url.endswith("/entries/")]
     assert creates and creates[0].get_header("Authorization").startswith("Basic ")
+
+
+def test_ccd_promote_updates_an_existing_manifest(tmp_path, monkeypatch):
+    net = FakeNet(ccd_existing=(f"channels/dev/{BUILD}.json",))
+    assert publish(tmp_path, monkeypatch, net, targets=(CCD,), extra=["--promote-channel", "dev"]) == 0
+    updates = [r for r in net.requests if r.get_method() == "PUT" and "entry_by_path" in r.full_url]
+    assert len(updates) == 1 and "path" not in json.loads(updates[0].data)
+    creates = [r for r in net.requests if r.get_method() == "POST" and r.full_url.endswith("/entries/")]
+    assert all(json.loads(r.data)["path"] for r in creates)
 
 
 def test_one_storage_failing_does_not_stop_the_other(tmp_path, monkeypatch):

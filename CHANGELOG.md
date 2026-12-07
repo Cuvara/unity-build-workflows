@@ -10,6 +10,15 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
 
 ## [Unreleased]
 
+## [7.2.1] — 2026-12-07
+
+### Fixed
+
+- **Remote content, Unity CCD:** promoting a channel whose manifest already exists
+  (a second promote, a rollback) failed with HTTP 400. Updating a CCD entry by path
+  (`PUT entry_by_path/?path=`) sends no `path` field in the body; CCD refuses it
+  (`found unknown field: path`). Creating an entry still sends it.
+
 ## [7.2.0] — 2026-12-07
 
 ### Added
