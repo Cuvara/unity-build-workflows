@@ -1357,6 +1357,23 @@ jobs:
             exit 1
           }
 
+          # /dev/shm size for the editor container. Unity 6.6+ requests 1 GiB of
+          # shared memory; Docker's default is 64 MB, and the failure surfaces
+          # as a license activation error, not an shm one. One shared default:
+          # dockerShmSize in the toolkit's config/unity-build-defaults.json
+          # (game-ci/unity-builder and unity-test-runner pass it themselves).
+          $defaultsPath = Join-Path $workspace ".toolkit/config/unity-build-defaults.json"
+          if (-not (Test-Path $defaultsPath)) {
+            Write-Host "::error::Toolkit defaults not found at $defaultsPath (needed for dockerShmSize)."
+            exit 1
+          }
+          $shmSize = (Get-Content -Raw $defaultsPath | ConvertFrom-Json).dockerShmSize
+          if ([string]::IsNullOrEmpty($shmSize)) {
+            Write-Host "::error::dockerShmSize is missing from $defaultsPath. Unity 6.6+ needs --shm-size of at least 1 GiB in a container."
+            exit 1
+          }
+          Write-Host "Docker shm size: $shmSize"
+
           # Inside the container: activate Unity the way game-ci does for Unity
           # Personal, then build with run_unity_player.sh, like every native
           # lane: scripts/build/docker_windows_container.sh, from the toolkit
@@ -1368,6 +1385,7 @@ jobs:
           # project-path is a subfolder. Logs go to the workspace root, where
           # the redaction and log-upload steps look on every other lane.
           docker run --rm `
+            "--shm-size=$shmSize" `
             -v "${hostProject}:/project" `
             -v "${workspace}:/workspace" `
             -e GITHUB_WORKSPACE=/workspace `

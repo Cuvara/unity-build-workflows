@@ -57,6 +57,31 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
   20+ minutes. The `cache-gradle` input description no longer says
   "docker lane", which the step has never run on.
 
+## [7.1.2] — 2026-12-01
+
+### Fixed
+
+- **Unity 6.6+ editor containers get the 1 GiB of `/dev/shm` they request.**
+  Docker's default is 64 MB, and the shortfall does not say "shm": it surfaces
+  as a license activation error. Every plain `docker run` that starts a Linux
+  Unity editor now passes `--shm-size`, read from one shared default, the new
+  `dockerShmSize` key (`"1025m"`) of `config/unity-build-defaults.json`: the
+  Windows-runner docker lane of `reusable-build-platform.yml` ("Build with
+  Docker (Windows, native docker run)", which fails with `::error::` when the
+  key is missing), `unity-generate-license.yml` (now sparse-checks out the
+  toolkit's `config/` into `.toolkit/`; new optional `toolkit-repo` /
+  `toolkit-ref` inputs, defaults keep existing callers working), the
+  `build-unity-image.yml` smoke tests, and `scripts/docker/run_unity_container.py`,
+  whose new `--shm-size` option overrides the default per run.
+  `game-ci/unity-builder@v5` (v5.0.1) and `game-ci/unity-test-runner@v4.3.2`
+  already pass `--shm-size=1025m` themselves, so the default game-ci lane is
+  unchanged. Security flags are unchanged. The new guard test
+  `tests/test_docker_shm_size_workflows.py` fails the suite when a `docker run`
+  of an editor container lacks the flag or hardcodes it instead of reading the
+  key. `DOCKER_BUILD.md` (new "Shared memory (/dev/shm)" section),
+  `SECURITY.md`, `TROUBLESHOOTING.md`, `UNITY_PERSONAL_DOCKER_LICENSE.md` and
+  `docker/unity/README.md` document it.
+
 ### Documentation
 
 - **`docs/INCREMENTAL_BUILDS.md`** (new): how self-hosted runners keep

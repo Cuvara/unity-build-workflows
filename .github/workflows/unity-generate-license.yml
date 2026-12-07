@@ -26,6 +26,20 @@ on:
         type: string
         required: false
         default: org
+      toolkit-repo:
+        description: >-
+          Toolkit repository whose config/ is checked out to .toolkit/ to read
+          the shared editor-container defaults (dockerShmSize). A reusable
+          workflow runs in the caller's workspace, so the toolkit's files are
+          not on disk unless checked out explicitly.
+        type: string
+        required: false
+        default: Cuvara/unity-build-workflows
+      toolkit-ref:
+        description: Git ref of the toolkit repository to check out.
+        type: string
+        required: false
+        default: main
     secrets:
       UNITY_EMAIL:
         required: true
@@ -48,6 +62,16 @@ on:
         default: org
         type: choice
         options: [org, repo]
+      toolkit-repo:
+        description: Toolkit repository whose config/ is checked out to .toolkit/ (dockerShmSize). Empty = this repository.
+        required: false
+        type: string
+        default: ''
+      toolkit-ref:
+        description: Git ref of the toolkit repository to check out. Empty = the ref this run was dispatched on.
+        required: false
+        type: string
+        default: ''
 
 jobs:
   generate:
@@ -62,6 +86,17 @@ jobs:
             /usr/share/swift 2>/dev/null || true
           sudo docker image prune -af 2>/dev/null || true
           echo "After:"; df -h / | tail -1
+
+      # The shared editor-container defaults (dockerShmSize) live in the
+      # toolkit's config/; only that directory is needed here.
+      - name: Checkout toolkit config
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with:
+          repository: ${{ inputs.toolkit-repo }}
+          ref: ${{ inputs.toolkit-ref }}
+          path: .toolkit
+          sparse-checkout: config
+          sparse-checkout-cone-mode: true
 
       - name: Generate .alf and exchange for .ulf
         id: activate
@@ -89,11 +124,23 @@ jobs:
             exit 1
           fi
 
+          # Unity 6.6+ requests 1 GiB of /dev/shm; Docker's default is 64 MB,
+          # and the failure surfaces as a license activation error. One shared
+          # default: dockerShmSize in the toolkit's config/unity-build-defaults.json.
+          DEFAULTS_FILE=".toolkit/config/unity-build-defaults.json"
+          SHM_SIZE="$(jq -r '.dockerShmSize // empty' "${DEFAULTS_FILE}")"
+          if [ -z "${SHM_SIZE}" ]; then
+            echo "::error::dockerShmSize is missing from ${DEFAULTS_FILE}. Unity 6.6+ needs --shm-size of at least 1 GiB in a container."
+            exit 1
+          fi
+          echo "Docker shm size: ${SHM_SIZE}"
+
           mkdir -p license-output
 
           # Step 1: Generate manual activation file (.alf) inside Docker
           echo "--- Step 1: Generating .alf ---"
           docker run --rm \
+            --shm-size="${SHM_SIZE}" \
             -v "$(pwd)/license-output:/output" \
             "${IMAGE}" \
             bash -c '

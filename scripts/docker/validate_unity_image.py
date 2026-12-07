@@ -27,7 +27,15 @@ import re
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+
+# The /dev/shm size has one source of truth (config/unity-build-defaults.json
+# "dockerShmSize", loaded by run_unity_container.py); import it rather than
+# keeping a copy here. The directory insert makes the import work whether this
+# file runs as a script or is imported by tests.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from run_unity_container import _shm_size_arg, shm_size_flag  # noqa: E402
 
 # ── Constants ──────────────────────────────────────────────────────────────
 
@@ -75,12 +83,22 @@ def _require_docker() -> str:
 
 
 def _run_in_image(
-    docker: str, image_ref: str, command: List[str], timeout: int = 60
+    docker: str, image_ref: str, command: List[str], timeout: int = 60,
+    starts_editor: bool = False, shm_size: Optional[str] = None,
 ) -> Tuple[int, str, str]:
-    """Run a command inside the image (ephemeral container) and return (rc, stdout, stderr)."""
+    """
+    Run a command inside the image (ephemeral container) and return (rc, stdout, stderr).
+
+    Pass starts_editor=True when *command* launches the Unity editor binary:
+    the container then gets the shared --shm-size (Unity 6.6+ requests 1 GiB
+    of /dev/shm; Docker's 64 MB default fails as a licence activation error).
+    Plain shell probes (test -x, ls, echo, which) leave Docker's default.
+    """
     full_cmd = [docker, "run", "--rm", "--entrypoint", "sh",
-                "--cap-drop=ALL", "--security-opt=no-new-privileges",
-                image_ref, "-c", " ".join(command)]
+                "--cap-drop=ALL", "--security-opt=no-new-privileges"]
+    if starts_editor:
+        full_cmd.append(shm_size_flag(shm_size))
+    full_cmd += [image_ref, "-c", " ".join(command)]
     try:
         result = subprocess.run(
             full_cmd, capture_output=True, text=True, timeout=timeout,
@@ -109,6 +127,7 @@ def _docker_inspect(docker: str, image_ref: str) -> Optional[Dict]:
 
 def check_unity_executable(docker: str, image_ref: str) -> Tuple[bool, str]:
     """Verify the Unity binary exists and is executable."""
+    # Does not start the editor (test -x / which only), so no --shm-size.
     # game-ci images use /opt/unity/Editor/Unity; also check /usr/bin/unity-editor
     # as a fallback (some distributions symlink there).
     rc, out, _ = _run_in_image(
@@ -126,12 +145,18 @@ def check_unity_executable(docker: str, image_ref: str) -> Tuple[bool, str]:
     )
 
 
-def check_unity_version(docker: str, image_ref: str, expected_version: Optional[str]) -> Tuple[bool, str]:
+def check_unity_version(
+    docker: str, image_ref: str, expected_version: Optional[str],
+    shm_size: Optional[str] = None,
+) -> Tuple[bool, str]:
     """Run `Unity -version` and optionally compare against expected version."""
+    # Starts the Unity editor binary, so the container gets the shared --shm-size.
     rc, out, err = _run_in_image(
         docker, image_ref,
         [f"{UNITY_EXECUTABLE_PATH} -version 2>&1 | head -5"],
         timeout=90,
+        starts_editor=True,
+        shm_size=shm_size,
     )
     if rc != 0:
         # Unity -version exits non-zero on headless but may still print version
@@ -149,6 +174,7 @@ def check_required_modules(
     docker: str, image_ref: str, target_platform: str
 ) -> Tuple[bool, List[str]]:
     """Check required build modules/tools exist for the target platform."""
+    # Shell probes only (echo, ls, which); none starts the editor, so no --shm-size.
     required = REQUIRED_MODULES_PER_PLATFORM.get(target_platform, [])
     if not required:
         return True, []
@@ -217,6 +243,7 @@ def check_android_sdk_ndk_versions(
     docker: str, image_ref: str
 ) -> Tuple[bool, List[str]]:
     """Validate Android SDK API level and NDK version meet minimums."""
+    # Shell probes only (echo, ls, cat); none starts the editor, so no --shm-size.
     issues = []
 
     # Detect SDK root dynamically
@@ -266,7 +293,9 @@ def check_android_sdk_ndk_versions(
 
 def check_entrypoint(docker: str, image_ref: str) -> Tuple[bool, str]:
     """Verify the image entrypoint executes without error (quick smoke test)."""
-    # Try running the container with --help or a no-op
+    # Try running the container with --help or a no-op.
+    # No --shm-size: entrypoint.sh treats `--help` as an unknown command and
+    # exits 1 before any Unity invocation, so the editor never starts here.
     try:
         result = subprocess.run(
             [docker, "run", "--rm",
@@ -362,6 +391,7 @@ def validate_image(
     target_platform: str,
     unity_version: Optional[str],
     strict: bool,
+    shm_size: Optional[str] = None,
 ) -> Tuple[List[str], List[str]]:
     """
     Run all validation checks.  Returns (errors, warnings).
@@ -384,7 +414,7 @@ def validate_image(
     # 2. Unity version (optional)
     if unity_version:
         _log("Checking Unity version …")
-        ok, msg = check_unity_version(docker, image_ref, unity_version)
+        ok, msg = check_unity_version(docker, image_ref, unity_version, shm_size=shm_size)
         (warn if not ok else _log)(msg)
 
     # 3. Required modules
@@ -443,6 +473,13 @@ def main() -> None:
                         help="Treat all warnings as errors")
     parser.add_argument("--output-json", action="store_true",
                         help="Output results as JSON")
+    parser.add_argument("--shm-size", dest="shm_size", type=_shm_size_arg, default=None,
+                        help=(
+                            "/dev/shm size for checks that start the Unity editor "
+                            "(e.g. 1025m). Default: \"dockerShmSize\" in "
+                            "config/unity-build-defaults.json, shared with "
+                            "run_unity_container.py."
+                        ))
     args = parser.parse_args()
 
     errors, warnings = validate_image(
@@ -450,6 +487,7 @@ def main() -> None:
         target_platform=args.target_platform,
         unity_version=args.unity_version,
         strict=args.strict,
+        shm_size=args.shm_size,
     )
 
     if args.strict:
