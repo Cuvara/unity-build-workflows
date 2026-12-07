@@ -101,6 +101,37 @@ on:
         default: false
         type: boolean
 
+      remote-content:
+        description: |
+          Remote content (docs/REMOTE_CONTENT.md): '' (off) | full | update.
+          full   — every platform build first builds its Addressables content for its own
+                   target (a new baseline) and uploads ServerData/ as remote-content-<platform>.
+                   Leave build-addressables off: the platform jobs do it.
+          update — a content update for content-baseline, built by the Addressables job
+                   (set build-addressables: true, platform None, content-platform).
+          Publishing to the storages is publish-content.yml, called after this workflow.
+        required: false
+        default: ''
+        type: string
+
+      content-platform:
+        description: "Remote content update: the platform the content is for (Android | iOS | WebGL | Windows64 | Linux64)."
+        required: false
+        default: ''
+        type: string
+
+      content-baseline:
+        description: "Remote content update: build id of the full content build the players were built with."
+        required: false
+        default: ''
+        type: string
+
+      content-state-url:
+        description: "Remote content update: public URL of the baseline's addressables_content_state.bin."
+        required: false
+        default: ''
+        type: string
+
       activation-strategy:
         description: "Unity license activation strategy (docker lane only): auto | manual-license | account | serial | preactivated | none"
         required: false
@@ -1161,6 +1192,10 @@ jobs:
     with:
       platform:            Addressables
       artifact-name:       ${{ needs.resolve-config.outputs.build-type }}-addressables
+      content-mode:            ${{ inputs.remote-content == 'update' && 'update' || '' }}
+      content-baseline:        ${{ inputs.content-baseline }}
+      content-state-url:       ${{ inputs.content-state-url }}
+      content-target-platform: ${{ inputs.content-platform }}
       node-label:          ${{ needs.resolve-config.outputs.label-addressables }}
       configuration:       ${{ needs.resolve-config.outputs.configuration }}
       artifact-type:       ADDRESSABLES
@@ -1251,7 +1286,10 @@ jobs:
       runner-selected:     ${{ matrix.runner-selected || '' }}
       build-profile:       ${{ matrix.build-profile || '' }}
       clean-build:         ${{ fromJSON(needs.resolve-config.outputs.clean-build) }}
-      build-addressables:  false
+      # Remote content full: each platform builds its own content (its baseline) before its player.
+      # A dedicated server (LinuxServer) downloads no content: it builds as before.
+      build-addressables:  ${{ inputs.remote-content == 'full' && matrix.platform != 'LinuxServer' }}
+      content-mode:        ${{ inputs.remote-content == 'full' && matrix.platform != 'LinuxServer' && 'full' || '' }}
       android-export-type: ${{ needs.resolve-config.outputs.android-export-type }}
       toolkit-ref:         ${{ needs.resolve-config.outputs.toolkit-ref }}
       submodule-auth:      ${{ inputs.submodule-auth || 'token' }}

@@ -10,7 +10,27 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
 
 ## [Unreleased]
 
+## [7.2.0] — 2026-12-07
+
 ### Added
+
+- **Remote content.** Addressables content built per platform and published to
+  Cloudflare R2, Unity CCD and any S3-compatible bucket, for games that download
+  content at start-up. `unity-pipeline.yml` takes `remote-content: full | update`
+  (+ `content-platform`, `content-baseline`, `content-state-url`): with it the
+  Addressables build runs for the real target platform (`-buildTarget`; before,
+  a content-only build used the active or `StandaloneLinux64` target), gets
+  `-contentMode` / `-contentBaseline` / `-contentState` on every lane (and
+  `CONTENT_MODE` / `CONTENT_BASELINE` / `CONTENT_STATE` on the native lanes),
+  and `ServerData/` is uploaded as `remote-content-<platform>`. `LinuxServer`
+  rows build no content. New reusable workflow
+  `publish-content.yml` (script `scripts/content/publish_content.py`, caller
+  template `templates/consumer-12-remote-content.yml`) uploads every build to the
+  storages of `CONTENT_TARGETS`, skipping bundles already there, can point a
+  channel at it (only once every storage has the build, and never at a storage
+  that failed) and registers it with a hub. Wiring pinned by
+  `tests/test_remote_content_wiring.py`. Additive: nothing changes for a
+  caller that does not set the new inputs. See `docs/REMOTE_CONTENT.md`.
 
 - **In-app products from a CSV.** New reusable workflow
   `sync-iap-products.yml` (script `scripts/iap/sync_iap_products.py`, caller
@@ -38,6 +58,31 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
   filling the repository's 10 GB cache budget, and one post step hung for
   20+ minutes. The `cache-gradle` input description no longer says
   "docker lane", which the step has never run on.
+
+## [7.1.2] — 2026-12-01
+
+### Fixed
+
+- **Unity 6.6+ editor containers get the 1 GiB of `/dev/shm` they request.**
+  Docker's default is 64 MB, and the shortfall does not say "shm": it surfaces
+  as a license activation error. Every plain `docker run` that starts a Linux
+  Unity editor now passes `--shm-size`, read from one shared default, the new
+  `dockerShmSize` key (`"1025m"`) of `config/unity-build-defaults.json`: the
+  Windows-runner docker lane of `reusable-build-platform.yml` ("Build with
+  Docker (Windows, native docker run)", which fails with `::error::` when the
+  key is missing), `unity-generate-license.yml` (now sparse-checks out the
+  toolkit's `config/` into `.toolkit/`; new optional `toolkit-repo` /
+  `toolkit-ref` inputs, defaults keep existing callers working), the
+  `build-unity-image.yml` smoke tests, and `scripts/docker/run_unity_container.py`,
+  whose new `--shm-size` option overrides the default per run.
+  `game-ci/unity-builder@v5` (v5.0.1) and `game-ci/unity-test-runner@v4.3.2`
+  already pass `--shm-size=1025m` themselves, so the default game-ci lane is
+  unchanged. Security flags are unchanged. The new guard test
+  `tests/test_docker_shm_size_workflows.py` fails the suite when a `docker run`
+  of an editor container lacks the flag or hardcodes it instead of reading the
+  key. `DOCKER_BUILD.md` (new "Shared memory (/dev/shm)" section),
+  `SECURITY.md`, `TROUBLESHOOTING.md`, `UNITY_PERSONAL_DOCKER_LICENSE.md` and
+  `docker/unity/README.md` document it.
 
 ### Documentation
 

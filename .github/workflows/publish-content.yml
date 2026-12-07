@@ -1,0 +1,111 @@
+# publish-content.yml — upload remote content to the storages.
+#
+# A pipeline run with `remote-content: full | update` leaves one artifact per
+# platform, `remote-content-<platform>`: the project's ServerData/ folder, with
+# a content-build.json per build. This workflow downloads them and uploads every
+# build to every storage of CONTENT_TARGETS (Cloudflare R2, Unity CCD, any
+# S3-compatible bucket), then optionally points a channel at it and registers
+# it with a hub. Logic: scripts/content/publish_content.py; layout, storages
+# and the game side: docs/REMOTE_CONTENT.md.
+#
+# Caller: templates/consumer-12-remote-content.yml
+
+name: Publish remote content
+
+on:
+  workflow_call:
+    inputs:
+      targets:
+        description: >-
+          Storage list (JSON). Empty = the CONTENT_TARGETS repository variable,
+          passed by the caller from vars.CONTENT_TARGETS.
+        required: false
+        default: ''
+        type: string
+      only:
+        description: Comma-separated storage ids to publish to (empty = all).
+        required: false
+        default: ''
+        type: string
+      promote-channel:
+        description: >-
+          Also point this channel (dev, staging...) at the new build on every
+          storage. Empty = publish only; a hub promotes later.
+        required: false
+        default: ''
+        type: string
+      hub-url:
+        description: Hub endpoint that registers content builds (empty = no hub).
+        required: false
+        default: ''
+        type: string
+      artifact-pattern:
+        description: Artifacts holding the content (ServerData/ of each platform).
+        required: false
+        default: 'remote-content-*'
+        type: string
+      toolkit-repo:
+        description: Toolkit repository (owner/repo) the publish script comes from.
+        required: false
+        default: 'Sparkore/unity-build-workflows'
+        type: string
+      toolkit-ref:
+        description: Toolkit ref the publish script comes from. Use the same ref as `uses:`.
+        required: false
+        default: 'v7'
+        type: string
+    secrets:
+      CONTENT_STORAGE_CREDENTIALS:
+        description: >-
+          JSON keyed by storage id: {"r2": {"access_key_id", "secret_access_key"},
+          "ccd": {"key_id", "secret"}}. One secret for every storage, so adding a
+          storage needs no workflow change.
+        required: true
+      HUB_TOKEN:
+        description: Bearer token of the hub endpoint. Optional.
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  publish:
+    name: Publish content
+    # A clean GitHub machine: no Unity needed, and the storage keys stay off the shared build machines.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Two publishes of the same channel must not interleave their manifests.
+    concurrency:
+      group: publish-content-${{ github.repository }}-${{ inputs.promote-channel || 'none' }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout toolkit
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.toolkit-repo }}
+          ref: ${{ inputs.toolkit-ref }}
+          path: .toolkit
+          persist-credentials: false
+          sparse-checkout: scripts/content
+
+      - name: Download content
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ${{ inputs.artifact-pattern }}
+          path: ServerData
+          merge-multiple: true
+
+      - name: Publish
+        shell: bash
+        env:
+          CONTENT_TARGETS: ${{ inputs.targets }}
+          ONLY: ${{ inputs.only }}
+          PROMOTE: ${{ inputs.promote-channel }}
+          HUB_URL: ${{ inputs.hub-url }}
+          CONTENT_STORAGE_CREDENTIALS: ${{ secrets.CONTENT_STORAGE_CREDENTIALS }}
+          HUB_TOKEN: ${{ secrets.HUB_TOKEN }}
+        run: |
+          set -Eeuo pipefail
+          python3 .toolkit/scripts/content/publish_content.py publish \
+            --root ServerData --only "$ONLY" --promote-channel "$PROMOTE" --hub-url "$HUB_URL"

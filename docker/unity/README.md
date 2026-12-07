@@ -53,6 +53,7 @@ docker build \
 
 ```bash
 docker run --rm \
+  --shm-size=1025m \
   -v $(pwd):/workspace \
   -v $(pwd)/Builds:/workspace/Builds \
   -v $(pwd)/Logs:/workspace/Logs \
@@ -66,6 +67,13 @@ docker run --rm \
     --output-path /workspace/Builds \
     --log-dir /workspace/Logs
 ```
+
+`--shm-size=1025m` is required from Unity 6.6 on: the editor requests 1 GiB of
+`/dev/shm`, Docker's default is 64 MB, and the failure surfaces as a license
+activation error rather than an shm one. The toolkit's own `docker run`s read
+the value from `dockerShmSize` in `config/unity-build-defaults.json`
+(`scripts/docker/run_unity_container.py` also takes `--shm-size` to override
+it); see [docs/DOCKER_BUILD.md](../../docs/DOCKER_BUILD.md#shared-memory-devshm).
 
 ## Supported Commands
 
@@ -104,6 +112,7 @@ writable even when the container is run with `--user`.
 ```bash
 # Run as arbitrary UID
 docker run --rm --user 2000:2000 \
+  --shm-size=1025m \
   -v $(pwd):/workspace \
   <example-namespace>/unity-build:6000.0.26f1 inspect
 ```

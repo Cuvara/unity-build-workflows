@@ -41,6 +41,7 @@ drift apart quietly.
 | [BUILD_DELIVERY.md](BUILD_DELIVERY.md) | Getting a finished build to a person: R2, Firebase App Distribution, or your own runner |
 | [FASTLANE.md](FASTLANE.md) | Release automation: all lanes, credentials, store metadata, auto changelogs |
 | [IAP_PRODUCTS.md](IAP_PRODUCTS.md) | In-app products: from one CSV to Google Play and the App Store |
+| [REMOTE_CONTENT.md](REMOTE_CONTENT.md) | Remote content: Addressables built per platform, published to R2, Unity CCD or S3 |
 | [STEAM_DISTRIBUTION.md](STEAM_DISTRIBUTION.md) | Windows and Linux to Steam; configuration, and why staging cannot mutate the artifact |
 | [IOS_RELEASE.md](IOS_RELEASE.md) · [IOS_SIGNING.md](IOS_SIGNING.md) · [IOS_VERIFICATION.md](IOS_VERIFICATION.md) | The iOS lane, signing before the immutable boundary, and verification |
 | [GITHUB_ENVIRONMENTS.md](GITHUB_ENVIRONMENTS.md) | Environment protection, approvals, deployment hygiene |

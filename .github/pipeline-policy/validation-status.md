@@ -74,6 +74,7 @@ Runs are in `Cuvara/NDCUnityTemplate`.
 | iOS promotion to App Store Connect | No macOS runner, no App Store credentials | Same. |
 | Android publish to Google Play | No `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` | The guard in front of the upload *is* runtime verified — it refused to proceed without credentials. The upload itself is not. |
 | In-app products on Google Play and the App Store (`sync-iap-products.yml`) | Never run with store credentials | Tested offline against fake stores shaped like the published API schemas. The first `check` is the first real proof. |
+| Remote content (`remote-content`, `publish-content.yml`) | Never run against a real storage or a Unity project with a content builder | The wiring and the content-prep script are pinned by `tests/test_remote_content_wiring.py`; the uploads are tested offline against fake R2 / S3 / CCD endpoints. The first published build is the first real proof. |
 | WebGL deploy to hosting | No Cloudflare Pages project configured | Verification and validation are runtime verified; the deploy step is not. |
 
 ## Defects these runs found

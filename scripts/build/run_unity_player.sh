@@ -161,6 +161,22 @@ ARGS=(-batchmode -nographics -quit -projectPath "${PROJECT}")
 if [ "${PLATFORM}" = "Addressables" ] || [ "${ADDR_ONLY}" -eq 1 ]; then
   # Content only. The player build that may follow is a separate invocation.
   ARGS+=(-executeMethod "${ADDR_METHOD:-AddressableBuilder.Build}" -logFile "${LOG_FILE}")
+  # Remote content is per platform (docs/REMOTE_CONTENT.md): build it for that
+  # target. Without CONTENT_BUILD_TARGET the active target is kept, as before.
+  case "${CONTENT_BUILD_TARGET:-}" in
+    "")        ;;
+    Android|iOS|WebGL) ARGS+=(-buildTarget "${CONTENT_BUILD_TARGET}") ;;
+    Windows64) ARGS+=(-buildTarget StandaloneWindows64) ;;
+    Linux64)   ARGS+=(-buildTarget StandaloneLinux64) ;;
+    *) die "run_unity_player.sh: no remote content for platform '${CONTENT_BUILD_TARGET}'" ;;
+  esac
+  # The same arguments the docker lane passes as game-ci customParameters, so
+  # a content builder can read either; CONTENT_* stay in the environment too.
+  if [ -n "${CONTENT_MODE:-}" ]; then
+    ARGS+=(-contentMode "${CONTENT_MODE}")
+    if [ -n "${CONTENT_BASELINE:-}" ]; then ARGS+=(-contentBaseline "${CONTENT_BASELINE}"); fi
+    if [ -n "${CONTENT_STATE:-}" ]; then ARGS+=(-contentState "${CONTENT_STATE}"); fi
+  fi
 else
   # One mapping for every native lane -- the docker lanes resolve the same
   # names in the "Map platform to targetPlatform" step.
