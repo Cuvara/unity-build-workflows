@@ -1,0 +1,73 @@
+# ────────────────────────────────────────────────────────────────────────────
+# 12-remote-content.yml — Content / Remote content update
+#
+# Builds an Addressables content update for players already in the stores and
+# publishes it to the storages (CONTENT_TARGETS). No player is built. A new
+# baseline (full content) is built with the player: `remote-content: full` in
+# the build workflows, followed by the same publish job.
+#
+# The baseline is the build id of the full content build the players were built
+# with (shown by the hub, and in the content-build.json of that build).
+# Layout, storages and secrets: docs/REMOTE_CONTENT.md of the toolkit.
+# ────────────────────────────────────────────────────────────────────────────
+
+name: Content / Remote content update
+run-name: "Content update · ${{ inputs.platform }} · baseline ${{ inputs.baseline }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: "GENERAL · Platform the content is for"
+        required: true
+        default: 'Android'
+        type: choice
+        options: ['Android', 'iOS']
+
+      baseline:
+        description: "GENERAL · Baseline build id of the players to update"
+        required: true
+        type: string
+
+      promote-channel:
+        description: "RELEASE · Channel to point at the new build (blank = publish only, promote from the hub)"
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build:
+    name: Build
+    uses: Sparkore/unity-build-workflows/.github/workflows/unity-pipeline.yml@v7
+    with:
+      platform: 'None'
+      build-addressables: true
+      remote-content: update
+      content-platform: ${{ inputs.platform }}
+      content-baseline: ${{ inputs.baseline }}
+      # Public URL of the baseline's content state on the primary storage.
+      content-state-url: ${{ vars.CONTENT_PUBLIC_BASE_URL }}/${{ vars.CONTENT_PROJECT }}/${{ inputs.platform }}/builds/${{ inputs.baseline }}/addressables_content_state.bin
+    secrets:
+      UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+      UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+      UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+      SUBMODULE_SSH_KEY: ${{ secrets.SUBMODULE_SSH_KEY }}
+
+  publish:
+    name: Publish
+    needs: build
+    uses: Sparkore/unity-build-workflows/.github/workflows/publish-content.yml@v7
+    with:
+      targets: ${{ vars.CONTENT_TARGETS }}
+      promote-channel: ${{ inputs.promote-channel }}
+      hub-url: ${{ vars.HUB_CONTENT_REGISTER_URL }}
+      # Same ref as `uses:` above — the workflow and the script it runs
+      # come from one release.
+      toolkit-ref: 'v7'
+    secrets:
+      CONTENT_STORAGE_CREDENTIALS: ${{ secrets.CONTENT_STORAGE_CREDENTIALS }}
+      HUB_TOKEN: ${{ secrets.HUB_TOKEN }}

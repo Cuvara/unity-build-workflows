@@ -164,6 +164,38 @@ on:
         default: false
         type: boolean
 
+      content-mode:
+        description: |
+          Remote content (docs/REMOTE_CONTENT.md): '' (off) | full | update. Set, the
+          Addressables build runs for the real target platform (not StandaloneLinux64),
+          gets CONTENT_MODE / CONTENT_BASELINE / CONTENT_STATE, and the project's
+          ServerData/ is uploaded as the artifact remote-content-<platform>.
+          full = a new baseline built with the player (needs build-addressables);
+          update = a content update for content-baseline (platform=Addressables).
+        required: false
+        default: ''
+        type: string
+
+      content-baseline:
+        description: "Remote content update: build id of the full content build the players were built with."
+        required: false
+        default: ''
+        type: string
+
+      content-state-url:
+        description: |
+          Remote content update: public URL of that baseline's addressables_content_state.bin
+          (…/builds/<baseline>/addressables_content_state.bin on a storage). Needs no secret.
+        required: false
+        default: ''
+        type: string
+
+      content-target-platform:
+        description: "Remote content with platform=Addressables: the platform the content is for (Android | iOS | WebGL | Windows64 | Linux64)."
+        required: false
+        default: ''
+        type: string
+
       define-symbols:
         description: |
           Extra Scripting Define Symbols to apply before the build (';' or ','
@@ -523,6 +555,14 @@ jobs:
     # environment-scoped secrets: they take precedence over the caller's
     # secrets of the same name. Empty = no environment (repository secrets).
     environment: ${{ inputs.secrets-environment }}
+
+    # Remote content (docs/REMOTE_CONTENT.md). The project's content builder reads
+    # these from the environment; empty = an ordinary Addressables build.
+    # CONTENT_STATE is set by "Prepare remote content" for an update.
+    env:
+      CONTENT_MODE:         ${{ inputs.content-mode }}
+      CONTENT_BASELINE:     ${{ inputs.content-baseline }}
+      CONTENT_BUILD_TARGET: ${{ inputs.content-mode != '' && (inputs.platform != 'Addressables' && inputs.platform || inputs.content-target-platform) || '' }}
 
     outputs:
       result:                 ${{ steps.set-outputs.outputs.result }}
@@ -1008,6 +1048,58 @@ jobs:
           key: addr-${{ inputs.platform }}-${{ hashFiles('**/AddressableAssetsData/**') }}
           restore-keys: addr-${{ inputs.platform }}-
 
+      # ── Step 7-: Prepare remote content ──────────────────────────────────
+      # Content builds are per platform: the target the Addressables build runs
+      # for is CONTENT_BUILD_TARGET, never the StandaloneLinux64 default. An
+      # update needs the baseline's content state, read from a public storage
+      # URL (no secret). Its path is relative to the project, which is the
+      # editor's working directory on every lane (docker included).
+      - name: Prepare remote content
+        id: content-prep
+        if: ${{ inputs.content-mode != '' && steps.ios-guard.outputs.blocked != 'true' }}
+        shell: bash
+        env:
+          STATE_URL: ${{ inputs.content-state-url }}
+          PROJECT:   ${{ inputs.project-path }}
+        run: |
+          set -Eeuo pipefail
+          # ServerData/ is deleted below: never outside the workspace.
+          PROJECT="${PROJECT:-.}"
+          if [[ "${PROJECT}" == /* || "${PROJECT}" =~ ^[A-Za-z]: || "/${PROJECT}/" == */../* ]]; then
+            echo "::error::project-path must be a relative path inside the workspace (got '${PROJECT}')."
+            exit 1
+          fi
+          case "${CONTENT_MODE}" in
+            full|update) ;;
+            *) echo "::error::content-mode must be '', full or update (got '${CONTENT_MODE}')"; exit 1 ;;
+          esac
+          if [[ -z "${CONTENT_BUILD_TARGET}" ]]; then
+            echo "::error::Remote content with platform=Addressables needs content-target-platform."
+            exit 1
+          fi
+          case "${CONTENT_BUILD_TARGET}" in
+            Android|iOS|WebGL) TARGET="${CONTENT_BUILD_TARGET}" ;;
+            Windows64)         TARGET=StandaloneWindows64 ;;
+            Linux64)           TARGET=StandaloneLinux64 ;;
+            *) echo "::error::No remote content for platform '${CONTENT_BUILD_TARGET}'."; exit 1 ;;
+          esac
+          echo "target=${TARGET}" >> "$GITHUB_OUTPUT"
+          PARAMS="-contentMode ${CONTENT_MODE}"
+          if [[ "${CONTENT_MODE}" == "update" ]]; then
+            if [[ -z "${CONTENT_BASELINE}" || -z "${STATE_URL}" ]]; then
+              echo "::error::A content update needs content-baseline and content-state-url."
+              exit 1
+            fi
+            STATE_REL="RemoteContentState/addressables_content_state.bin"
+            python3 .toolkit/scripts/content/publish_content.py fetch-state \
+              --url "${STATE_URL}" --out "${PROJECT}/${STATE_REL}"
+            echo "CONTENT_STATE=${STATE_REL}" >> "$GITHUB_ENV"
+            PARAMS="${PARAMS} -contentBaseline ${CONTENT_BASELINE} -contentState ${STATE_REL}"
+          fi
+          # Stale output of an earlier run on a self-hosted runner would be uploaded again.
+          rm -rf "${PROJECT}/ServerData"
+          echo "params=${PARAMS}" >> "$GITHUB_OUTPUT"
+
       # ── Step 7a: Build Addressables pre-step (docker lane) ────────────────
       # Runs when build-addressables=true AND this is NOT the Addressables platform job itself.
       # Uses game-ci/unity-builder to spin up the Unity container and call the build method.
@@ -1022,8 +1114,9 @@ jobs:
         with:
           projectPath: ${{ inputs.project-path }}
           unityVersion: ${{ inputs.unity-version }}
-          targetPlatform: StandaloneLinux64
+          targetPlatform: ${{ steps.content-prep.outputs.target || 'StandaloneLinux64' }}
           buildMethod: ${{ steps.build-package.outputs.addressables-method || 'AddressableBuilder.Build' }}
+          customParameters: ${{ steps.content-prep.outputs.params }}
           allowDirtyBuild: true
 
       # A cancelled run can leave its Unity running with the project open, and
@@ -1183,8 +1276,9 @@ jobs:
         with:
           projectPath: ${{ inputs.project-path }}
           unityVersion: ${{ inputs.unity-version }}
-          targetPlatform: StandaloneLinux64
+          targetPlatform: ${{ steps.content-prep.outputs.target || 'StandaloneLinux64' }}
           buildMethod: ${{ steps.build-package.outputs.addressables-method || 'AddressableBuilder.Build' }}
+          customParameters: ${{ steps.content-prep.outputs.params }}
           allowDirtyBuild: true
 
       # ── Step 9b2: Build with Docker (Windows, native docker run) ───────────
@@ -1576,6 +1670,19 @@ jobs:
           if-no-files-found: warn
           retention-days: ${{ inputs.artifact-retention-days }}
           compression-level: 6
+
+      # ── Step 11a-content: Upload remote content ───────────────────────────
+      # ServerData/ holds {project}/{platform}/bundles and builds/<id>/ with its
+      # content-build.json; publish-content.yml uploads it to the storages.
+      - name: Upload remote content
+        if: ${{ inputs.content-mode != '' && steps.ios-guard.outputs.blocked != 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: remote-content-${{ inputs.platform != 'Addressables' && inputs.platform || inputs.content-target-platform }}
+          path: ${{ inputs.project-path }}/ServerData/
+          if-no-files-found: error
+          retention-days: ${{ inputs.artifact-retention-days }}
+          compression-level: 0
 
       # ── Step 11a-ios: Sign & Export IPA (iOS release only) ────────────────
       # Folded into the platform build so that non-iOS builds have no
