@@ -10,6 +10,8 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
 
 ## [Unreleased]
 
+## [7.2.0] — 2026-12-07
+
 ### Added
 
 - **Remote content.** Addressables content built per platform and published to
