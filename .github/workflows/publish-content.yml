@@ -18,7 +18,7 @@ on:
       targets:
         description: >-
           Storage list (JSON). Empty = the CONTENT_TARGETS repository variable,
-          passed by the caller as `targets: ${{ vars.CONTENT_TARGETS }}`.
+          passed by the caller from vars.CONTENT_TARGETS.
         required: false
         default: ''
         type: string
