@@ -131,7 +131,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    uses: Sparkore/unity-build-workflows/.github/workflows/unity-pipeline.yml@v9
+    uses: Cuvara/unity-build-workflows/.github/workflows/unity-pipeline.yml@v9
     with:
       platform: 'None'
       build-addressables: true
@@ -152,7 +152,7 @@ jobs:
     name: Publish
     needs: [plan, build]
     if: ${{ always() && needs.plan.result == 'success' }}
-    uses: Sparkore/unity-build-workflows/.github/workflows/publish-content.yml@v9
+    uses: Cuvara/unity-build-workflows/.github/workflows/publish-content.yml@v9
     with:
       targets: ${{ vars.CONTENT_TARGETS }}
       storages: ${{ inputs.storages }}

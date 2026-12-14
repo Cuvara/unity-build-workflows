@@ -62,7 +62,7 @@ on:
       toolkit-repo:
         description: Toolkit repository (owner/repo) the publish script comes from.
         required: false
-        default: 'Sparkore/unity-build-workflows'
+        default: 'Cuvara/unity-build-workflows'
         type: string
       toolkit-ref:
         description: Toolkit ref the publish script comes from. Use the same ref as `uses:`.

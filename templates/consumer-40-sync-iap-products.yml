@@ -56,7 +56,7 @@ permissions:
 jobs:
   sync:
     name: Sync
-    uses: Sparkore/unity-build-workflows/.github/workflows/sync-iap-products.yml@v9
+    uses: Cuvara/unity-build-workflows/.github/workflows/sync-iap-products.yml@v9
     secrets:
       GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
       APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}

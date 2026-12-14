@@ -52,7 +52,7 @@ When the CSV is in a folder per data version, write `{version}` in `csv-path`. I
 | `store` | `both` | `both`, `google`, `apple` |
 | `version`, `version-file`, `version-key` | | See above |
 | `apply-environment` | `production` | GitHub Environment of an `apply` run |
-| `toolkit-repo`, `toolkit-ref` | `Sparkore/unity-build-workflows`, `v7` | Where the script comes from. Keep the ref equal to the one in `uses:` |
+| `toolkit-repo`, `toolkit-ref` | `Cuvara/unity-build-workflows`, `v7` | Where the script comes from. Keep the ref equal to the one in `uses:` |
 
 ## What a sync does
 

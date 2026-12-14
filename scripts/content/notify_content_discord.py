@@ -27,7 +27,7 @@ import sys
 import urllib.parse
 import urllib.request
 
-USER_AGENT = "DiscordBot (https://github.com/Sparkore/unity-build-workflows, 1)"
+USER_AGENT = "DiscordBot (https://github.com/Cuvara/unity-build-workflows, 1)"
 COLORS = {"success": 0x2ECC71, "partial": 0xF1C40F, "failure": 0xE74C3C, "cancelled": 0x95A5A6}
 ICONS = {"success": "✅", "partial": "⚠️", "failure": "❌", "cancelled": "⏹️"}
 WORDS = {"success": "Released", "partial": "Partly released", "failure": "Failed", "cancelled": "Cancelled"}

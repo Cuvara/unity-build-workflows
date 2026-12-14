@@ -39,7 +39,7 @@ def test_prefers_the_zip_named_after_the_artifact(tmp_path):
 
 
 def test_falls_back_to_the_newest_zip(tmp_path):
-    apk = tmp_path / "CartRougelike.apk"
+    apk = tmp_path / "Game.apk"
     apk.write_bytes(b"apk")
     old = _zip(tmp_path / "a.symbols.zip")
     new = _zip(tmp_path / "b.symbols.zip")
@@ -183,12 +183,12 @@ def test_upload_step_runs_after_delivery_and_never_fails_the_build():
 # ── Crashlytics link for the build message ─────────────────────────────────
 
 def test_the_console_link_needs_a_project_and_a_package(tmp_path, monkeypatch):
-    creds = '{"project_id": "cart-rouge"}'
+    creds = '{"project_id": "my-project"}'
     monkeypatch.setenv("ANDROID_PACKAGE_NAME", "com.example.game")
     aab = tmp_path / "Game.aab"
     aab.write_bytes(b"aab")
     assert ucs.crashlytics_url(aab, creds) == (
-        "https://console.firebase.google.com/project/cart-rouge/crashlytics/app/android:com.example.game/issues")
+        "https://console.firebase.google.com/project/my-project/crashlytics/app/android:com.example.game/issues")
     assert ucs.crashlytics_url(aab, "{}") == ""
     assert ucs.crashlytics_url(aab, "not json") == ""
     monkeypatch.delenv("ANDROID_PACKAGE_NAME")
