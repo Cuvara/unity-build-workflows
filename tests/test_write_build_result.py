@@ -52,7 +52,7 @@ def test_the_field_order_is_the_one_the_report_reads(tmp_path):
     assert list(row) == ["platform", "stage", "result", "artifactType", "artifactName",
                          "artifactSizeBytes", "durationSeconds", "configuration", "errorCount",
                          "warningCount", "firstError", "artifactUrl", "downloadUrl",
-                         "directDownloadUrl", "logMeasured"]
+                         "directDownloadUrl", "logMeasured", "crashlyticsUrl", "symbolsUploaded"]
 
 
 @pytest.mark.parametrize("outcomes,expected", [

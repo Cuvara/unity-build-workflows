@@ -21,6 +21,8 @@
 # Environment (passed by name by `docker run -e`, never by value):
 #   UNITY_LICENSE UNITY_EMAIL UNITY_PASSWORD   activation; never echoed
 #   PLATFORM BUILD_METHOD ANDROID_EXPORT_TYPE  the build
+#   CONTENT_MODE CONTENT_EMBED CONTENT_RELEASE_ID CONTENT_DATA_VERSION
+#   CONTENT_BUILD_TARGET ADDR_METHOD           embedded Assets (embed-assets), built first
 #   ANDROID_KEYSTORE_PASS ANDROID_KEY_PASS BUILD_NUMBER APP_VERSION BUILD_PROFILE
 #                                              read by PlayerBuilder
 #
@@ -68,10 +70,27 @@ until unity-editor -logFile "$ACTIVATE_LOG" -quit -serial "$SERIAL" -username "$
   sleep $((ATTEMPT*5))
 done
 
+BUILD_RC=0
+# Embedded Assets (embed-assets): build the current Assets for this platform and
+# copy them into the player before it is built. run_unity_player.sh turns
+# CONTENT_MODE / CONTENT_EMBED / CONTENT_RELEASE_ID / CONTENT_BUILD_TARGET into
+# the same -content* arguments every other lane passes.
+if [ -n "${CONTENT_MODE:-}" ] && [ "$PLATFORM" != "Addressables" ]; then
+  echo "[docker-windows] Activation OK. Building Assets (${CONTENT_MODE}, embed=${CONTENT_EMBED:-false})..."
+  bash /workspace/.toolkit/scripts/build/run_unity_player.sh --host-os linux --addressables-only \
+    --editor "$(command -v unity-editor)" --platform "$PLATFORM" --project /project \
+    --addressables-method "${ADDR_METHOD:-AddressableBuilder.Build}" \
+    --log-file /workspace/Editor-addressables-pre.log || BUILD_RC=$?
+  if [ "$BUILD_RC" -ne 0 ]; then
+    echo "::error::The Assets build failed (exit $BUILD_RC): the player is not built."
+    tail -c 6000 /workspace/Editor-addressables-pre.log 2>/dev/null || true
+    exit $BUILD_RC
+  fi
+fi
+
 echo "[docker-windows] Activation OK. Building..."
 # Same script as the native lanes: target mapping, build method,
 # BUILD_OUTPUT_DIR=build, ANDROID_APP_BUNDLE.
-BUILD_RC=0
 bash /workspace/.toolkit/scripts/build/run_unity_player.sh --host-os linux \
   --editor "$(command -v unity-editor)" --platform "$PLATFORM" --project /project \
   --build-method "$BUILD_METHOD" --android-export-type "$ANDROID_EXPORT_TYPE" \

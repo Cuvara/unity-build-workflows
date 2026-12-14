@@ -89,6 +89,14 @@ as comma-separated `Platform=Profile` pairs:
 build-profiles: 'Android=Android-Staging,iOS=iOS-dev'
 ```
 
+Leave that input empty to read `UNITY_BUILD_PROFILES` from the selected GitHub
+Environment, falling back to the repository variable and then Player Settings.
+For example, `development` can set `Android=Android_Develop`, `staging` can set
+`Android=Android_Staging`, and `production` can set `Android=Android_Release`.
+An explicit non-empty input wins over the variable. See
+[ENVIRONMENT_VARIABLES.md](ENVIRONMENT_VARIABLES.md#unity-build-profiles) for
+setup, builder requirements and the pull-request scope.
+
 Each build leg receives its own platform's entry as `BUILD_PROFILE`. A
 platform that is not listed, or is set to `ProjectSettings`, builds exactly as
 before: the project's Player Settings and the enabled scene list. The value is

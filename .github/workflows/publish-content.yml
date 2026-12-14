@@ -1,0 +1,214 @@
+# publish-content.yml — upload remote content to the storages.
+#
+# A pipeline run with `remote-content: assets | data` or `embed-assets: true` leaves
+# one artifact per platform, `remote-content-<platform>` (`-data` for a data release):
+# the project's ServerData/ folder, with an assets-build.json or data-build.json per
+# build. This workflow downloads them, gives each one a readable version, one number
+# for every platform (Assets {assetSchema}.{n}, Data {blueprintVersion}.{n}), checks
+# that Assets keep the types and fields of their asset schema,
+# uploads it to every storage of CONTENT_TARGETS (Cloudflare R2, Unity CCD, any
+# S3-compatible bucket) under that version, and registers it with a hub. Which
+# version each environment serves is chosen in the hub (Content > Releases),
+# never here. Logic: scripts/content/publish_content.py; layout, storages and
+# the game side: docs/REMOTE_CONTENT.md.
+#
+# With DISCORD_WEBHOOK_URL, one message per release goes to the webhook's own
+# channel (never a thread): the version each platform got, or what failed. For
+# that the caller runs this workflow even when a content build failed
+# (`if: always()`) and passes `build-result`; nothing is published then.
+#
+# Caller: templates/consumer-12-content-release.yml
+
+name: Publish remote content
+
+on:
+  workflow_call:
+    inputs:
+      targets:
+        description: >-
+          Storage list (JSON). Empty = the CONTENT_TARGETS repository variable,
+          passed by the caller from vars.CONTENT_TARGETS.
+        required: false
+        default: ''
+        type: string
+      storages:
+        description: Comma-separated storage ids of the storage list to publish to (empty = all).
+        required: false
+        default: ''
+        type: string
+      allow-schema-break:
+        description: >-
+          Publish Assets that removed a serialized type or field their asset schema's
+          latest version has (players of that schema may fail to load them). Off: such a
+          publish fails, and the fix is to bump the asset schema in RemoteContentConfig.
+        required: false
+        default: false
+        type: boolean
+      notes:
+        description: Release notes, stored with each version and shown in the hub.
+        required: false
+        default: ''
+        type: string
+      hub-url:
+        description: Hub endpoint that registers content builds (empty = no hub).
+        required: false
+        default: ''
+        type: string
+      artifact-pattern:
+        description: Artifacts holding the content (ServerData/ of each platform).
+        required: false
+        default: 'remote-content-*'
+        type: string
+      toolkit-repo:
+        description: Toolkit repository (owner/repo) the publish script comes from.
+        required: false
+        default: 'Cuvara/unity-build-workflows'
+        type: string
+      toolkit-ref:
+        description: Toolkit ref the publish script comes from. Use the same ref as `uses:`.
+        required: false
+        default: 'v9'
+        type: string
+      build-result:
+        description: >-
+          Result of the caller's content builds (needs.build.result). Anything but
+          success publishes nothing and only reports. Default success: a caller that
+          runs this only after its builds succeeded need not pass it.
+        required: false
+        default: 'success'
+        type: string
+      content:
+        description: What is released (Data, Assets, Data + Assets), for the Discord message.
+        required: false
+        default: ''
+        type: string
+      platforms:
+        description: Platforms of the release (Android + iOS), for the Discord message.
+        required: false
+        default: ''
+        type: string
+      data-version:
+        description: Blueprint data version asked for ('' = the active one), for the Discord message.
+        required: false
+        default: ''
+        type: string
+    outputs:
+      versions:
+        description: 'JSON {"assets-<platform>" | "data-<platform>": version} of what was published.'
+        value: ${{ jobs.publish.outputs.versions }}
+      details:
+        description: 'JSON list, one entry per version published: kind, platform, version, files, bytes, storages.'
+        value: ${{ jobs.publish.outputs.details }}
+    secrets:
+      CONTENT_STORAGE_CREDENTIALS:
+        description: >-
+          JSON keyed by storage id: {"r2": {"access_key_id", "secret_access_key"},
+          "ccd": {"key_id", "secret"}}. One secret for every storage, so adding a
+          storage needs no workflow change.
+        required: true
+      HUB_TOKEN:
+        description: Bearer token of the hub endpoint. Optional.
+        required: false
+      DISCORD_WEBHOOK_URL:
+        description: >-
+          Discord webhook for the release message, posted in its own channel (a
+          thread_id in the URL is dropped). Optional: no message without it.
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  publish:
+    name: Publish content
+    # A clean GitHub machine: no Unity needed, and the storage keys stay off the shared build machines.
+    # A failed or cancelled content build publishes nothing; the notify job reports it.
+    if: inputs.build-result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Version numbers are allocated here: two publishes of one repository never run at once.
+    concurrency:
+      group: publish-content-${{ github.repository }}
+      cancel-in-progress: false
+    outputs:
+      versions: ${{ steps.publish.outputs.versions }}
+      details: ${{ steps.publish.outputs.details }}
+    steps:
+      - name: Checkout toolkit
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.toolkit-repo }}
+          ref: ${{ inputs.toolkit-ref }}
+          path: .toolkit
+          persist-credentials: false
+          sparse-checkout: scripts/content
+
+      - name: Download content
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ${{ inputs.artifact-pattern }}
+          path: ServerData
+          merge-multiple: true
+
+      - name: Publish
+        id: publish
+        shell: bash
+        env:
+          CONTENT_TARGETS: ${{ inputs.targets }}
+          STORAGES: ${{ inputs.storages }}
+          ALLOW_SCHEMA_BREAK: ${{ inputs.allow-schema-break }}
+          NOTES: ${{ inputs.notes }}
+          GH_TOKEN: ${{ github.token }}
+          HUB_URL: ${{ inputs.hub-url }}
+          CONTENT_STORAGE_CREDENTIALS: ${{ secrets.CONTENT_STORAGE_CREDENTIALS }}
+          HUB_TOKEN: ${{ secrets.HUB_TOKEN }}
+        run: |
+          set -Eeuo pipefail
+          # The subject of the built commit, shown with the version in the hub (best effort).
+          SUBJECT="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}" --jq '.commit.message' 2>/dev/null | head -n1 || true)"
+          EXTRA=()
+          [[ "$ALLOW_SCHEMA_BREAK" != "true" ]] || EXTRA+=(--allow-schema-break)
+          python3 .toolkit/scripts/content/publish_content.py publish \
+            --root ServerData --only "$STORAGES" --hub-url "$HUB_URL" \
+            --notes "$NOTES" --commit-subject "$SUBJECT" \
+            --github-output "$GITHUB_OUTPUT" "${EXTRA[@]}"
+
+  notify:
+    name: Notify Discord
+    needs: publish
+    # Also after a failed build or publish: that is the message people need most.
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout toolkit
+        uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          repository: ${{ inputs.toolkit-repo }}
+          ref: ${{ inputs.toolkit-ref }}
+          path: .toolkit
+          persist-credentials: false
+          sparse-checkout: scripts/content
+
+      - name: Post the release to Discord
+        continue-on-error: true
+        shell: bash
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          BUILD_RESULT: ${{ inputs.build-result }}
+          PUBLISH_RESULT: ${{ needs.publish.result }}
+          CONTENT: ${{ inputs.content }}
+          PLATFORMS: ${{ inputs.platforms }}
+          NOTES: ${{ inputs.notes }}
+          DATA_VERSION: ${{ inputs.data-version }}
+          DETAILS: ${{ needs.publish.outputs.details }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          SCRIPT=.toolkit/scripts/content/notify_content_discord.py
+          if [ -f "${SCRIPT}" ]; then
+            python3 "${SCRIPT}"
+          else
+            echo "::warning::${SCRIPT} not found in ${{ inputs.toolkit-ref }}: no Discord message."
+          fi

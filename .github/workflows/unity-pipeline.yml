@@ -101,6 +101,88 @@ on:
         default: false
         type: boolean
 
+      remote-content:
+        description: |
+          Remote content (docs/REMOTE_CONTENT.md) built by the Addressables job (build-addressables: true,
+          platform None, content-platform): '' (off) | assets | data.
+          assets — an Assets version: every remote Addressables group, with the id content-release-id
+                   (a-YYYYMMDD-HHMMSS-xxxxxx; empty = made by the job).
+          data   — a data release (the blueprint data alone, in its own catalog) with the id
+                   content-release-id (d-YYYYMMDD-HHMMSS-xxxxxx).
+          A player build embeds Assets with embed-assets. Publishing to the storages is
+          publish-content.yml, called after this workflow.
+        required: false
+        default: ''
+        type: string
+
+      embed-assets:
+        description: |
+          Every player build (but LinuxServer) first builds the current Assets for its platform and embeds
+          them in the player (Unity -contentMode assets -contentEmbed), so the app starts without
+          downloading them; ServerData/ is uploaded as remote-content-<platform>, which publish-content.yml
+          can publish as an Assets version. Leave build-addressables off: the platform jobs do it.
+        required: false
+        default: false
+        type: boolean
+
+      crashlytics-symbols:
+        description: |
+          Android: upload the native symbols Unity wrote next to the APK/AAB (*.symbols.zip, from the
+          build profile's Debug Symbols setting) to Firebase Crashlytics on the build runner, right after
+          delivery. Uses FIREBASE_SERVICE_ACCOUNT_JSON (role: Firebase Crash Symbol Uploader) and
+          FIREBASE_APP_ID_ANDROID. Never fails the build.
+        required: false
+        default: false
+        type: boolean
+
+      content-platform:
+        description: "Remote content (remote-content: assets | data): the platform the content is for (Android | iOS | WebGL | Windows64 | Linux64)."
+        required: false
+        default: ''
+        type: string
+
+      content-release-id:
+        description: "Remote content: its release id, one for every platform of the release: a-YYYYMMDD-HHMMSS-xxxxxx (assets) or d-YYYYMMDD-HHMMSS-xxxxxx (data)."
+        required: false
+        default: ''
+        type: string
+
+      content-data-version:
+        description: "Data release (remote-content: data): the blueprint data version to build; empty = the project's active one."
+        required: false
+        default: ''
+        type: string
+
+      content-targets:
+        description: |
+          Assets (remote-content: assets): the storage list (CONTENT_TARGETS JSON; only public_base_url and
+          priority are read, no credentials) to download the baseline from. Empty = a full build.
+        required: false
+        default: ''
+        type: string
+
+      content-project:
+        description: "Assets: the content project (RemoteContentConfig project, e.g. cart-roguelike) whose baseline is downloaded."
+        required: false
+        default: ''
+        type: string
+
+      assets-baseline:
+        description: |
+          Assets: the published Assets version to build an Addressables content update against, so unchanged
+          assets keep its bundles whatever OS builds: latest (the last version published of the project's
+          asset schema), live (what a legacy live.json serves in assets-baseline-env), a version (1.15) or none
+          (a full build). No baseline with a content state = a full build.
+        required: false
+        default: 'latest'
+        type: string
+
+      assets-baseline-env:
+        description: "Assets: the legacy live.json environment whose Assets version is the baseline (assets-baseline: live only)."
+        required: false
+        default: 'prod'
+        type: string
+
       activation-strategy:
         description: "Unity license activation strategy (docker lane only): auto | manual-license | account | serial | preactivated | none"
         required: false
@@ -174,6 +256,8 @@ on:
           with the project's own Player Settings (the behaviour before this
           input existed). Applied by the toolkit's PlayerBuilder on the
           self-hosted native and Windows-docker lanes.
+          Empty uses UNITY_BUILD_PROFILES from the selected GitHub Environment
+          (or the repository fallback). An explicit mapping takes priority.
         required: false
         default: ''
         type: string
@@ -418,6 +502,7 @@ jobs:
       uses-docker:             ${{ steps.runners.outputs.uses-docker }}
       runs-on-unitytests:      ${{ steps.runners.outputs.runs-on-unitytests }}
       runs-on-addressables:    ${{ steps.runners.outputs.runs-on-addressables }}
+      runs-on-content:         ${{ steps.runners.outputs.runs-on-content }}
       activation-strategy:     ${{ steps.flow.outputs.activation-strategy }}
       cache-library:           ${{ steps.flow.outputs.cache-library }}
       cache-gradle:            ${{ steps.flow.outputs.cache-gradle }}
@@ -481,6 +566,22 @@ jobs:
             ${{ vars.RUNNER_POLICY_FILE || '.github/unity-runner-policy.json' }}
             ${{ vars.DISCORD_CONFIG_FILE || '.github/discord.json' }}
           sparse-checkout-cone-mode: false
+
+      # Before any build is planned: v8's full / update / pack would otherwise build nothing and pass.
+      - name: Check remote content inputs
+        shell: bash
+        env:
+          REMOTE_CONTENT: ${{ inputs.remote-content }}
+          EMBED_ASSETS:   ${{ inputs.embed-assets }}
+        run: |
+          set -Eeuo pipefail
+          case "${REMOTE_CONTENT}" in
+            ''|assets|data) ;;
+            *) echo "::error::remote-content must be '', assets or data (got '${REMOTE_CONTENT}'). Toolkit v9 removed full, update and pack: a player embeds Assets with embed-assets (docs/REMOTE_CONTENT.md)."; exit 1 ;;
+          esac
+          if [[ "${EMBED_ASSETS}" == "true" && -n "${REMOTE_CONTENT}" ]]; then
+            echo "::warning::embed-assets builds Assets in every player job and remote-content '${REMOTE_CONTENT}' in the Addressables job: both run."
+          fi
 
       - name: Resolve Unity version
         id: version
@@ -687,6 +788,9 @@ jobs:
           SEL_IOS:           ${{ steps.flow.outputs.build-ios }}
           SEL_TESTS:         ${{ steps.flow.outputs.run-tests }}
           SEL_ADDRESSABLES:  ${{ steps.flow.outputs.build-addressables }}
+          # Remote content builds on the runner its platform's player would use (same OS, same
+          # line endings, so the same bundle hashes as the players' embedded Assets): runs-on-content.
+          RS_CONTENT_PLATFORM: ${{ (inputs.remote-content == 'assets' || inputs.remote-content == 'data') && inputs.content-platform || '' }}
           RS_LANE:                      pipeline
           RS_LEGACY_LABELS_BY_PLATFORM: ${{ steps.flow.outputs.runner-labels-by-platform }}
           RS_LEGACY_LABELS_LINUX:       ${{ steps.flow.outputs.runner-labels-linux }}
@@ -755,7 +859,7 @@ jobs:
           # table and the routing cannot disagree.
           RUNNER_SELECTION: ${{ steps.runners.outputs.runner-selection }}
           # Platform=Profile pairs; each row takes its own platform's profile.
-          BUILD_PROFILES: ${{ inputs.build-profiles || '' }}
+          BUILD_PROFILES: ${{ inputs.build-profiles || vars.UNITY_BUILD_PROFILES || '' }}
           SEL_ANDROID:     ${{ steps.flow.outputs.build-android }}
           SEL_WEBGL:       ${{ steps.flow.outputs.build-webgl }}
           SEL_LINUX64:     ${{ steps.flow.outputs.build-linux64 }}
@@ -913,6 +1017,8 @@ jobs:
       # when `build-method` is set), and nothing compared the two. A config that
       # is both inert and wrong looks exactly like one that is working.
       - name: Check app identity
+        # Identity is a player setting: a run that builds no player (content update) has none to check.
+        if: needs.resolve-config.outputs.has-builds == 'true'
         shell: bash
         env:
           PROJECT_PATH: ${{ needs.resolve-config.outputs.project-path }}
@@ -1161,7 +1267,18 @@ jobs:
     with:
       platform:            Addressables
       artifact-name:       ${{ needs.resolve-config.outputs.build-type }}-addressables
-      node-label:          ${{ needs.resolve-config.outputs.label-addressables }}
+      # Passed as is: the job refuses anything but '', assets and data (v8's full, update and pack included).
+      content-mode:            ${{ inputs.remote-content }}
+      content-target-platform: ${{ inputs.content-platform }}
+      content-release-id:      ${{ inputs.content-release-id }}
+      content-data-version:    ${{ inputs.content-data-version }}
+      content-targets:         ${{ inputs.content-targets }}
+      content-project:         ${{ inputs.content-project }}
+      assets-baseline:         ${{ inputs.assets-baseline }}
+      assets-baseline-env:     ${{ inputs.assets-baseline-env }}
+      # Assets or a data release builds no player, so the node says what it builds instead of the
+      # configuration ("Production" when no environment was given).
+      node-label:          ${{ inputs.remote-content == 'assets' && format('Assets {0}', inputs.content-platform) || inputs.remote-content == 'data' && format('Data release {0}', inputs.content-platform) || needs.resolve-config.outputs.label-addressables }}
       configuration:       ${{ needs.resolve-config.outputs.configuration }}
       artifact-type:       ADDRESSABLES
       app-version:         ${{ needs.resolve-config.outputs.app-version }}
@@ -1171,7 +1288,7 @@ jobs:
       project-path:        ${{ needs.resolve-config.outputs.project-path }}
       environment:         ${{ needs.resolve-config.outputs.environment }}
       runner-mode:         ${{ inputs.runner-mode || needs.resolve-config.outputs.runner-mode }}
-      runner-labels:       ${{ needs.resolve-config.outputs.runs-on-addressables || needs.resolve-config.outputs.runner-labels-linux }}
+      runner-labels:       ${{ needs.resolve-config.outputs.runs-on-content || needs.resolve-config.outputs.runs-on-addressables || needs.resolve-config.outputs.runner-labels-linux }}
       build-engine:        ${{ needs.resolve-config.outputs.build-engine }}
       activation-strategy: ${{ needs.resolve-config.outputs.activation-strategy }}
       clean-build:         ${{ fromJSON(needs.resolve-config.outputs.clean-build) }}
@@ -1251,7 +1368,10 @@ jobs:
       runner-selected:     ${{ matrix.runner-selected || '' }}
       build-profile:       ${{ matrix.build-profile || '' }}
       clean-build:         ${{ fromJSON(needs.resolve-config.outputs.clean-build) }}
-      build-addressables:  false
+      # Embedded Assets: each platform builds the current Assets for itself and embeds them in its player.
+      # A dedicated server (LinuxServer) loads no content: it builds as before.
+      embed-assets:        ${{ inputs.embed-assets && matrix.platform != 'LinuxServer' }}
+      crashlytics-symbols: ${{ inputs.crashlytics-symbols && matrix.platform == 'Android' }}
       android-export-type: ${{ needs.resolve-config.outputs.android-export-type }}
       toolkit-ref:         ${{ needs.resolve-config.outputs.toolkit-ref }}
       submodule-auth:      ${{ inputs.submodule-auth || 'token' }}
@@ -1877,6 +1997,8 @@ jobs:
           commit-author:       ${{ steps.ctx.outputs.commit-author }}
           build-duration:      ${{ steps.ctx.outputs.build-duration }}
           platform-diagnostics: ${{ steps.diag.outputs.platform-diagnostics }}
+          # Android with crashlytics-symbols: a Crashlytics link per platform.
+          platform-crashlytics: ${{ steps.diag.outputs.platform-crashlytics }}
           # The size the build itself measured. Discord used to re-derive it by
           # zipping a downloaded directory, which answers a different question
           # (how big is a zip of the artifact) and answers 0 when the directory

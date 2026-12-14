@@ -1606,6 +1606,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         help="Comma-separated jobs to schedule (Android,iOS,...,UnityTests,Addressables).")
     parser.add_argument("--inactive-jobs", default=env("RS_INACTIVE_JOBS", ""),
                         help="Jobs that will not run; recorded as legacy entries so expressions resolve.")
+    parser.add_argument("--content-platform", default=env("RS_CONTENT_PLATFORM", ""),
+                        help="Remote content (Assets or Data): the player platform whose runner the Addressables job "
+                             "takes (written as runs-on-content).")
     parser.add_argument("--lane", default=env("RS_LANE", compat.LANE_PIPELINE), choices=compat.LANES)
     parser.add_argument("--legacy-labels-by-platform", default=env("RS_LEGACY_LABELS_BY_PLATFORM", ""))
     parser.add_argument("--legacy-labels-linux", default=env("RS_LEGACY_LABELS_LINUX", ""))
@@ -1650,6 +1653,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if job not in compat.SCHEDULABLE_JOBS:
             print(f"::error::Unknown job '{job}'.", file=sys.stderr)
             return 2
+    content_platform = (args.content_platform or "").strip()
+    if content_platform and content_platform not in compat.PLAYER_JOBS:
+        print(f"::error::Unknown content platform '{content_platform}'.", file=sys.stderr)
+        return 2
 
     try:
         legacy = _legacy_from_args(args)
@@ -1661,6 +1668,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             unity_version=args.unity_version, policy_mode=args.policy_mode,
             dispatch_labels=args.legacy_labels_source == "dispatch",
             explicit_labels=parse_labels(args.explicit_labels))
+        content_entry = None
+        if content_platform:
+            # Remote content must be built on the OS the player was built on: a checkout on
+            # another OS has other line endings, so Unity hashes every text asset differently and
+            # every bundle differs from the ones the players embed. Schedule the platform as its
+            # player job would be.
+            content_entry = selection["jobs"].get(content_platform) or build_selection(
+                jobs=[content_platform], inactive_jobs=[], lane=args.lane, legacy=legacy,
+                policy=policy, provider=provider, unity_version=args.unity_version,
+                policy_mode=args.policy_mode,
+                dispatch_labels=args.legacy_labels_source == "dispatch",
+                explicit_labels=parse_labels(args.explicit_labels))["jobs"][content_platform]
     except PolicyError as exc:
         print(f"::error title=Runner policy invalid::{exc}", file=sys.stderr)
         _append(args.step_summary, f"### Runner selection\n\n**Runner policy invalid:** {_md(exc)}\n")
@@ -1690,6 +1709,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if unity_job in selection["jobs"]:
             outputs[f"runs-on-{unity_job.lower()}"] = json.dumps(
                 selection["jobs"][unity_job]["runsOn"], separators=(",", ":"))
+    # No labels for the content platform (a run with `platform: None` pinned by the runner
+    # input has no per-platform labels): write nothing, so the Addressables job falls back to
+    # runs-on-addressables. An empty "[]" would be a non-empty string to `||` in the workflow,
+    # win over that fallback and send the job to any self-hosted runner.
+    if content_entry is not None and content_entry["runsOn"]:
+        outputs["runs-on-content"] = json.dumps(content_entry["runsOn"], separators=(",", ":"))
     if len(jobs) == 1:
         only = selection["jobs"][jobs[0]]
         outputs["runs-on"] = json.dumps(only["runsOn"], separators=(",", ":"))

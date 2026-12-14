@@ -33,6 +33,23 @@ toolkit="${toolkit%/}"
 
 git reset --hard --quiet HEAD
 
+# Line endings (Windows). The job sets core.autocrlf=false and core.eol=lf
+# before the checkout (core.eol covers repositories whose .gitattributes say
+# `text=auto` without an eol), so every OS has the bytes the repository stores
+# and Unity hashes text assets the same way. Files an earlier checkout wrote
+# with CRLF stay CRLF until git writes them again: rewrite every tracked file
+# once per workspace, in the project and in the submodules already checked out
+# (the submodule step updates the rest). The marker lives in each .git folder,
+# so a fresh clone never pays; its name changes whenever these settings change,
+# so the rewrite runs again. Unity reimports the files that really changed, once.
+if [[ "${RUNNER_OS:-}" == "Windows" \
+      && "$(git config --get core.autocrlf || echo false)" == "false" \
+      && "$(git config --get core.eol || echo native)" == "lf" ]]; then
+  rewrite='m="$(git rev-parse --git-dir)/toolkit-eol-lf"; if [ ! -f "$m" ]; then git rm --cached -r -q . && git reset --hard -q HEAD && : > "$m" && echo "Line endings: rewrote the checkout as stored in $(pwd)"; fi'
+  sh -c "${rewrite}"
+  git submodule foreach --recursive --quiet "${rewrite}"
+fi
+
 # Pathspec excludes, anchored at the repository root, so only this project's
 # Library/ is spared. (`git clean -e` cannot do this: with -x an -e pattern
 # only marks the path ignored, and -x then removes it.)

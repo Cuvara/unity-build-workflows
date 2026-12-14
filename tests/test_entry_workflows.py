@@ -60,7 +60,7 @@ EXPECTED_BUILD_TYPE = {"development": "development", "release": "release"}
 COMMON_INPUTS = {
     "run-tests",
     "test-mode",
-    "build-addressables",
+    "content",            # v9: None | Addressables | Embed Assets [+ publish]
     "unity-version",
     "clean-build",
     "define-symbols",
@@ -167,11 +167,17 @@ def test_choice_inputs_have_no_empty_option(entry):
 def test_entry_point_delegates_to_the_shared_engine(entry):
     key, workflow = entry
     jobs = workflow["jobs"]
-    assert len(jobs) == 1, f"{key}: an entry point should be a single delegating job"
-    job = next(iter(jobs.values()))
-    assert ENGINE in str(job.get("uses", "")), (
-        f"{key}: entry point does not call {ENGINE}"
-    )
+    # One engine job. The only other job allowed is v9's optional publish of the
+    # embedded Assets, itself a bare call to the shared publish-content.yml.
+    engine = [j for j in jobs.values() if ENGINE in str(j.get("uses", ""))]
+    assert len(engine) == 1, f"{key}: entry point does not call {ENGINE} exactly once"
+    for name, job in jobs.items():
+        if job in engine:
+            continue
+        assert name == "publish-assets" and "/.github/workflows/publish-content.yml@" in str(job.get("uses", "")), (
+            f"{key}: job {name!r} is neither the engine call nor the publish-content.yml call"
+        )
+        assert "steps" not in job, f"{key}: {name} must delegate, not run steps"
 
 
 def test_entry_point_contains_no_build_logic(entry):

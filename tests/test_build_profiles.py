@@ -103,6 +103,21 @@ def test_matrix_rows_carry_their_platforms_profile(resolve_matrix, monkeypatch):
     assert rows["WebGL"]["build-profile"] == ""
 
 
+@pytest.mark.parametrize("environment,profile,export", [
+    ("development", "Android_Develop", "apk"),
+    ("staging", "Android_Staging", "apk"),
+    ("production", "Android_Release", "aab"),
+])
+def test_environment_mapping_reaches_only_its_platform(resolve_matrix, monkeypatch,
+                                                     environment, profile, export):
+    # BUILD_PROFILES is the resolved input-or-variable value passed by the job.
+    monkeypatch.setenv("BUILD_PROFILES", "Android=" + profile)
+    out = resolve_matrix(["Android", "iOS"], environment=environment, android_export=export)
+    rows = {r["platform"]: r for r in out["build"]}
+    assert rows["Android"]["build-profile"] == profile
+    assert rows["iOS"]["build-profile"] == ""
+
+
 def test_without_build_profiles_every_row_uses_player_settings(resolve_matrix, monkeypatch):
     monkeypatch.delenv("BUILD_PROFILES", raising=False)
     out = resolve_matrix(["Android", "iOS"])
@@ -141,7 +156,7 @@ def test_pipeline_input_defaults_to_player_settings():
 def test_pipeline_hands_each_leg_its_row_profile():
     wf = _load(PIPELINE)
     matrix = next(s for s in wf["jobs"]["resolve-config"]["steps"] if s.get("id") == "matrix")
-    assert matrix["env"]["BUILD_PROFILES"] == "${{ inputs.build-profiles || '' }}"
+    assert matrix["env"]["BUILD_PROFILES"] == "${{ inputs.build-profiles || vars.UNITY_BUILD_PROFILES || '' }}"
     text = PIPELINE.read_text(encoding="utf-8")
     assert "build-profile:       ${{ matrix.build-profile || '' }}" in text
 

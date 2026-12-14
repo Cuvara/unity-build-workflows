@@ -539,6 +539,21 @@ class TestDispatchAndroid:
             assert self.out[key] == "false", f"Expected {key}=false for Android dispatch"
 
 
+class TestDispatchPlatformNone:
+    """The CI lane started by hand: tests run, no player is built."""
+
+    def test_tests_only(self):
+        r = run_flow({
+            "EVENT_NAME": "workflow_dispatch", "IN_PLATFORM": "None", "IN_ENVIRONMENT": "production",
+            "IN_RUN_TESTS": "true", "IN_TEST_MODE": "EditMode", "IN_BUILD_ADDRESSABLES": "false",
+            "PLATFORMS": "Android,iOS",
+        })
+        assert r.returncode == 0, r.stderr
+        outputs = parse_outputs(r.stdout)
+        assert outputs["run-tests"] == "true"
+        assert [k for k, v in outputs.items() if k.startswith("build-") and v == "true"] == []
+
+
 # ---------------------------------------------------------------------------
 # F10 – workflow_dispatch / IN_PLATFORM=iOS
 # ---------------------------------------------------------------------------

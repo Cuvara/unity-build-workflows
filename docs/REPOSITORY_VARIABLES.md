@@ -78,6 +78,7 @@ Details, setup commands and migration: [ENVIRONMENT_VARIABLES.md](ENVIRONMENT_VA
 | `UNITY_EDITOR_ROOT_WINDOWS` | *(empty = runner configuration)* | self-hosted Windows runners (`build-engine=local`) | Where the Unity editors are, e.g. `D:\GameDev\UnityEditor`: either one editor folder (`<folder>\Editor\Unity.exe`) or a Hub-style root (`<root>\<version>\Editor\Unity.exe`). Read by Unity preflight, only on Windows runners. See [UNITY_PREFLIGHT.md](UNITY_PREFLIGHT.md#in-ci-self-hosted-native-lanes). |
 | `UNITY_EDITOR_ROOT_MACOS` | *(empty = runner configuration)* | self-hosted macOS runners (`build-engine=local`) | Same, for macOS: `<folder>/Unity.app`, or `<root>/<version>/Unity.app`. |
 | `UNITY_DEFINE_SYMBOLS` | *(empty)* | push/PR on every branch; dispatch when the `define-symbols` field is empty | Generic name, meant to be set **per environment**; wins over the three per-branch names below. See [ENVIRONMENT_VARIABLES.md](ENVIRONMENT_VARIABLES.md). |
+| `UNITY_BUILD_PROFILES` | *(empty = project Player Settings)* | all flows when the `build-profiles` input is empty | Comma-separated `Platform=Profile` pairs. Set per environment to choose committed Unity 6 profiles; an explicit input wins. Requires the toolkit's PlayerBuilder on a supported lane. See [ENVIRONMENT_VARIABLES.md](ENVIRONMENT_VARIABLES.md#unity-build-profiles). |
 | `UNITY_DEVELOP_DEFINE_SYMBOLS` | *(empty)* | `push/PR → develop` | Legacy: `DEVELOP_DEFINE_SYMBOLS`. |
 | `UNITY_STAGING_DEFINE_SYMBOLS` | *(empty)* | `push/PR → staging` | Legacy: `STAGING_DEFINE_SYMBOLS`. |
 | `UNITY_RELEASE_DEFINE_SYMBOLS` | *(empty)* | `push/PR → release-*` | Legacy: `RELEASE_DEFINE_SYMBOLS`. |
@@ -214,6 +215,17 @@ ADDRESSABLES_DEVELOP_ENABLED=false
 ADDRESSABLES_STAGING_ENABLED=false
 ADDRESSABLES_RELEASE_ENABLED=true
 ```
+
+## REMOTE CONTENT
+
+Read by `publish-content.yml` callers and the content templates, not by the resolver. See [REMOTE_CONTENT.md](REMOTE_CONTENT.md).
+
+| Name | Kind | Notes |
+|---|---|---|
+| `CONTENT_TARGETS` | variable | JSON list of storages (`r2`, `ccd`, `s3`) with their public URLs and priority. |
+| `HUB_CONTENT_REGISTER_URL` | variable | Optional hub endpoint that registers each published build. |
+| `CONTENT_STORAGE_CREDENTIALS` | secret | JSON keyed by storage id with that storage's keys. |
+| `HUB_TOKEN` | secret | Optional bearer token for the hub endpoint. |
 
 ## RUNNER
 
@@ -361,7 +373,7 @@ the corresponding cache.
 | Variable | Default | Notes |
 |---|---|---|
 | `CACHE_LIBRARY_ENABLED` | `true` | Caches Unity's `Library/` folder between runs. Uploads/downloads via GitHub Actions cache. Per run, the `cache-library` input of `unity-pipeline.yml` (`auto` \| `true` \| `false`) overrides it; `auto` uses this variable. On a self-hosted runner a multi-GB download can be slower than the import it saves, or time out (`Failed to restore`), so `false` is often the faster choice there. |
-| `CACHE_GRADLE_ENABLED` | `true` | Caches Gradle dependencies for Android builds (docker lane only). |
+| `CACHE_GRADLE_ENABLED` | `true` | Caches Gradle dependencies for Android builds (`BUILD_ENGINE=local` on GitHub-hosted runners only; skipped on the docker lane and on self-hosted runners, whose `~/.gradle` persists). |
 | `CACHE_ADDRESSABLES_ENABLED` | `true` | Caches built Addressables content (docker lane only). |
 | `CACHE_NUGET_ENABLED` | `true` | Caches NuGet packages (docker lane only). |
 
@@ -379,8 +391,9 @@ CACHE_NUGET_ENABLED=true
 > copy is already warm. **Set `CACHE_LIBRARY_ENABLED=false` when using
 > `RUNNER_TYPE=self-hosted`.**
 >
-> The same applies to `CACHE_GRADLE_ENABLED` when the self-hosted runner uses
-> `BUILD_ENGINE=local` (Gradle caches persist in the user's home directory).
+> The Gradle cache step is skipped on self-hosted runners whatever
+> `CACHE_GRADLE_ENABLED` says (Gradle caches persist in the user's home
+> directory); setting it to `false` there only makes that explicit.
 > The docker-lane caches (`CACHE_ADDRESSABLES_ENABLED`, `CACHE_NUGET_ENABLED`)
 > are only active when `BUILD_ENGINE=docker`.
 

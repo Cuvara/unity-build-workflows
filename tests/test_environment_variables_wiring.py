@@ -74,3 +74,14 @@ def test_generic_names_are_documented():
     for var in GENERIC.values():
         assert "`%s`" % var in text, var
     assert "`BUILD_PLATFORMS_ENABLED`" in text, "capability vs. selection must be explained"
+
+
+def test_build_profiles_resolve_inside_the_selected_environment():
+    job = _jobs()["resolve-config"]
+    assert job["environment"] == "${{ needs.select-environment.outputs.name }}"
+    matrix = _step(job, "matrix")
+    assert matrix["env"]["BUILD_PROFILES"] == "${{ inputs.build-profiles || vars.UNITY_BUILD_PROFILES || '' }}"
+    text = DOC.read_text(encoding="utf-8")
+    assert "`UNITY_BUILD_PROFILES`" in text
+    for profile in ("Android_Develop", "Android_Staging", "Android_Release"):
+        assert profile in text

@@ -1,0 +1,171 @@
+# ────────────────────────────────────────────────────────────────────────────
+# 12-content-release.yml — Content / Release
+#
+# One place to ship remote content to players already in the stores (no player
+# is built). Two lines, both versioned apart from the app:
+#   Data            the game data alone, in its own catalog, as data version
+#                   {blueprintVersion}.{n} (0.0.1.4).
+#   Assets          every remote Addressables group (events included), as
+#                   Assets version {assetSchema}.{n} (1.15). Every app whose
+#                   asset schema matches can load it; unchanged bundles are
+#                   never downloaded again (players have them embedded).
+#   Data + Assets   both, in one run.
+# One release gets one number on every platform, so one hub choice names the
+# same content on Android and iOS. Each platform builds on its own runner, then
+# everything is uploaded once to the storages (CONTENT_TARGETS) and registered
+# with the hub. Versions are never reused; `notes` is shown with them in the hub.
+#
+# Publishing Assets fails when they lost a serialized type or field their asset
+# schema's latest version has: bump the asset schema in RemoteContentConfig (the
+# players of the old schema keep their Assets), or set allow-schema-break.
+#
+# Nothing is served from here: choose what each environment runs in the hub,
+# Content > Releases (it checks the players' data and asset schemas and keeps
+# rollback). Layout, storages and secrets: docs/REMOTE_CONTENT.md of the toolkit.
+#
+# Discord: with the DISCORD_WEBHOOK_URL secret, each release posts one message to
+# the webhook's own channel (not a build thread), success or failure.
+# ────────────────────────────────────────────────────────────────────────────
+
+name: Content / Release
+run-name: "${{ inputs.content }} · ${{ inputs.platforms }}${{ startsWith(inputs.content, 'Data') && format(' · data {0}', inputs.data-version || 'active') || '' }}${{ inputs.notes != '' && format(' · {0}', inputs.notes) || '' }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      content:
+        description: "GENERAL · What to release"
+        required: true
+        default: 'Data'
+        type: choice
+        options: ['Data', 'Assets', 'Data + Assets']
+
+      platforms:
+        description: "GENERAL · Platforms"
+        required: true
+        default: 'Android + iOS'
+        type: choice
+        options: ['Android + iOS', 'Android', 'iOS']
+
+      data-version:
+        description: "DATA · Blueprint data version (empty = the active one in BlueprintConfig). Ignored for Assets"
+        required: false
+        default: ''
+        type: string
+
+      notes:
+        description: "GENERAL · Release notes, shown with the versions in the hub (optional)"
+        required: false
+        default: ''
+        type: string
+
+      storages:
+        description: "UPLOAD · Storage ids of CONTENT_TARGETS, comma-separated (empty = every storage)"
+        required: false
+        default: ''
+        type: string
+
+      allow-schema-break:
+        description: "UPLOAD · Publish Assets that removed a serialized type or field of their asset schema (prefer bumping the asset schema)"
+        required: false
+        default: false
+        type: boolean
+
+      runner-type:
+        description: "ADVANCED · WHERE the builds run (auto = RUNNER_TYPE variable)"
+        required: false
+        default: 'auto'
+        type: choice
+        options: ['auto', 'self-hosted', 'github-hosted']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  # What to build: one row per (part, platform), one assets release id and one data release id for every platform.
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    outputs:
+      matrix:            ${{ steps.plan.outputs.matrix }}
+      assets-release-id: ${{ steps.plan.outputs.assets-release-id }}
+      data-release-id:   ${{ steps.plan.outputs.data-release-id }}
+    steps:
+      - id: plan
+        env:
+          CONTENT:      ${{ inputs.content }}
+          PLATFORMS:    ${{ inputs.platforms }}
+          DATA_VERSION: ${{ inputs.data-version }}
+        run: |
+          set -Eeuo pipefail
+          case "${PLATFORMS}" in 'Android + iOS') LIST="Android iOS" ;; *) LIST="${PLATFORMS}" ;; esac
+          if [[ -n "${DATA_VERSION}" && ! "${DATA_VERSION}" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
+            echo "::error::data-version may hold letters, digits, '.', '_' and '-' only."; exit 1
+          fi
+          stamp() { echo "$1-$(date -u +%Y%m%d-%H%M%S)-$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"; }
+          ROWS='[]'
+          ASSETS_ID=''
+          DATA_ID=''
+          if [[ "${CONTENT}" == 'Data' || "${CONTENT}" == 'Data + Assets' ]]; then
+            DATA_ID="$(stamp d)"
+            for P in ${LIST}; do
+              ROWS="$(jq -c --arg p "${P}" '. + [{name: "Data \($p)", part: "data", platform: $p}]' <<< "${ROWS}")"
+            done
+            echo "- Data: blueprint ${DATA_VERSION:-active} (release \`${DATA_ID}\`)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [[ "${CONTENT}" == 'Assets' || "${CONTENT}" == 'Data + Assets' ]]; then
+            ASSETS_ID="$(stamp a)"
+            for P in ${LIST}; do
+              ROWS="$(jq -c --arg p "${P}" '. + [{name: "Assets \($p)", part: "assets", platform: $p}]' <<< "${ROWS}")"
+            done
+            echo "- Assets (release \`${ASSETS_ID}\`)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "matrix={\"include\":${ROWS}}" >> "$GITHUB_OUTPUT"
+          echo "assets-release-id=${ASSETS_ID}" >> "$GITHUB_OUTPUT"
+          echo "data-release-id=${DATA_ID}" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: ${{ matrix.name }}
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    uses: Cuvara/unity-build-workflows/.github/workflows/unity-pipeline.yml@v9
+    with:
+      platform: 'None'
+      build-addressables: true
+      remote-content: ${{ matrix.part }}
+      content-platform: ${{ matrix.platform }}
+      content-release-id: ${{ matrix.part == 'data' && needs.plan.outputs.data-release-id || needs.plan.outputs.assets-release-id }}
+      content-data-version: ${{ matrix.part == 'data' && inputs.data-version || '' }}
+      runner-type: ${{ inputs.runner-type != 'auto' && inputs.runner-type || '' }}
+    secrets:
+      UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+      UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+      UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+      SUBMODULE_SSH_KEY: ${{ secrets.SUBMODULE_SSH_KEY }}
+
+  # Publishes only when every build succeeded (a release must exist on every platform
+  # it names); runs anyway after a failed build, to post that to Discord.
+  publish:
+    name: Publish
+    needs: [plan, build]
+    if: ${{ always() && needs.plan.result == 'success' }}
+    uses: Cuvara/unity-build-workflows/.github/workflows/publish-content.yml@v9
+    with:
+      targets: ${{ vars.CONTENT_TARGETS }}
+      storages: ${{ inputs.storages }}
+      hub-url: ${{ vars.HUB_CONTENT_REGISTER_URL }}
+      notes: ${{ inputs.notes }}
+      allow-schema-break: ${{ inputs.allow-schema-break }}
+      build-result: ${{ needs.build.result }}
+      content: ${{ inputs.content }}
+      platforms: ${{ inputs.platforms }}
+      data-version: ${{ startsWith(inputs.content, 'Data') && inputs.data-version || '' }}
+      # Same ref as `uses:` above: the workflow and the script it runs come from one release.
+      toolkit-ref: 'v9'
+    secrets:
+      CONTENT_STORAGE_CREDENTIALS: ${{ secrets.CONTENT_STORAGE_CREDENTIALS }}
+      HUB_TOKEN: ${{ secrets.HUB_TOKEN }}
+      DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}

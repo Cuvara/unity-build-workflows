@@ -99,6 +99,29 @@ Output location: `Builds/Android/`
 
 ---
 
+## Crashlytics Symbols
+
+Native crashes (IL2CPP, Burst, Unity) show function names in Firebase Crashlytics only
+when it has the build's symbols. Unity writes them next to the APK/AAB as
+`<name>[-<version>-v<code>].symbols.zip` when the Android build profile (or Player
+Settings) has **Debug Symbols** set to `Public` or `Debugging` with the zip format. Symbols
+are not packed into the APK, so they do not change its size.
+
+Set `crashlytics-symbols: true` on `unity-pipeline.yml` and every Android build uploads
+its zip after delivery, on the runner that built it:
+
+| Needs | Where |
+|---|---|
+| `FIREBASE_SERVICE_ACCOUNT_JSON` with role **Firebase Crash Symbol Uploader** | secret (App Distribution uses the same account) |
+| `ANDROID_PACKAGE_NAME` | variable, optional: the Crashlytics link of the Discord message for an AAB build (an APK's package is read from its manifest) |
+| `FIREBASE_APP_ID_ANDROID` = `mobilesdk_app_id` of `google-services.json` | variable |
+| Node.js or the `firebase` CLI on the runner | the job runs `actions/setup-node`; `FIREBASE_TOOLS_VERSION` pins the npx version |
+
+The step never fails the build: a missing zip, missing credentials or a refused upload
+is a warning, and the job summary says `Crashlytics symbols: not uploaded` with the reason.
+
+---
+
 ## Local Android Build
 
 ```bash

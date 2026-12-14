@@ -146,7 +146,8 @@ def test_no_lane_hardcodes_a_build_method_default():
     player = "steps.build-package.outputs.player-method || 'PlayerBuilder.Build'"
     addressables = "steps.build-package.outputs.addressables-method || 'AddressableBuilder.Build'"
     assert text.count(player) == 3, "Windows docker, Windows native and bash lanes"
-    assert text.count(addressables) == 5
+    # + the Windows-runner docker lane's embedded Assets build (ADDR_METHOD, v9)
+    assert text.count(addressables) == 6
     for line in text.splitlines():
         stripped = line.strip()
         if stripped.startswith("#") or stripped.startswith("::"):

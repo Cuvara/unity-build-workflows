@@ -30,6 +30,6 @@ on:
 jobs:
   sync:
     name: Sync
-    uses: Cuvara/unity-build-workflows/.github/workflows/sync-runner-choices.yml@v7
+    uses: Cuvara/unity-build-workflows/.github/workflows/sync-runner-choices.yml@v9
     secrets:
       RUNNER_SYNC_TOKEN: ${{ secrets.RUNNER_SYNC_TOKEN }}
