@@ -22,6 +22,9 @@
 # Nothing is served from here: choose what each environment runs in the hub,
 # Content > Releases (it checks the players' data and asset schemas and keeps
 # rollback). Layout, storages and secrets: docs/REMOTE_CONTENT.md of the toolkit.
+#
+# Discord: with the DISCORD_WEBHOOK_URL secret, each release posts one message to
+# the webhook's own channel (not a build thread), success or failure.
 # ────────────────────────────────────────────────────────────────────────────
 
 name: Content / Release
@@ -143,10 +146,12 @@ jobs:
       UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
       SUBMODULE_SSH_KEY: ${{ secrets.SUBMODULE_SSH_KEY }}
 
-  # Runs only when every build succeeded: a release must exist on every platform it names.
+  # Publishes only when every build succeeded (a release must exist on every platform
+  # it names); runs anyway after a failed build, to post that to Discord.
   publish:
     name: Publish
     needs: [plan, build]
+    if: ${{ always() && needs.plan.result == 'success' }}
     uses: Sparkore/unity-build-workflows/.github/workflows/publish-content.yml@v9
     with:
       targets: ${{ vars.CONTENT_TARGETS }}
@@ -154,8 +159,13 @@ jobs:
       hub-url: ${{ vars.HUB_CONTENT_REGISTER_URL }}
       notes: ${{ inputs.notes }}
       allow-schema-break: ${{ inputs.allow-schema-break }}
+      build-result: ${{ needs.build.result }}
+      content: ${{ inputs.content }}
+      platforms: ${{ inputs.platforms }}
+      data-version: ${{ startsWith(inputs.content, 'Data') && inputs.data-version || '' }}
       # Same ref as `uses:` above: the workflow and the script it runs come from one release.
       toolkit-ref: 'v9'
     secrets:
       CONTENT_STORAGE_CREDENTIALS: ${{ secrets.CONTENT_STORAGE_CREDENTIALS }}
       HUB_TOKEN: ${{ secrets.HUB_TOKEN }}
+      DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}

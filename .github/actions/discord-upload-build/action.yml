@@ -168,6 +168,14 @@ inputs:
     required: false
     default: ''
 
+  platform-crashlytics:
+    description: |
+      Newline-separated Crashlytics links, one per platform that reported one:
+      Platform=crashlyticsUrl,symbolsUploaded (true | false | empty). Adds
+      a "🔥 Crashlytics" field: a link per platform, with the symbol upload state.
+    required: false
+    default: ''
+
   platform-summary:
     description: |
       Stage 07's per-platform summary, as JSON. The size of a built artifact is
@@ -366,6 +374,7 @@ runs:
         INPUT_DEFINE_SYMBOLS_COUNT_IOS: ${{ inputs.define-symbols-count-ios }}
         INPUT_DEFINE_SYMBOLS:        ${{ inputs.define-symbols }}
         INPUT_PLATFORM_DIAGNOSTICS:  ${{ inputs.platform-diagnostics }}
+        INPUT_PLATFORM_CRASHLYTICS:  ${{ inputs.platform-crashlytics }}
         INPUT_PLATFORM_SUMMARY:      ${{ inputs.platform-summary }}
         INPUT_TOTAL_ERRORS:          ${{ inputs.total-errors }}
         INPUT_TOTAL_WARNINGS:        ${{ inputs.total-warnings }}
@@ -454,6 +463,17 @@ runs:
           done <<< "${INPUT_PLATFORM_DIAGNOSTICS}"
         fi
 
+        # Crashlytics page per platform: "Platform=url,symbolsUploaded".
+        declare -A _PLAT_CRASH_URL _PLAT_CRASH_SYM
+        if [ -n "${INPUT_PLATFORM_CRASHLYTICS:-}" ]; then
+          while IFS='=' read -r _cp _cv || [ -n "${_cp}" ]; do
+            _cp="$(printf '%s' "${_cp}" | tr -d '[:space:]')"
+            [ -z "${_cp}" ] && continue
+            _PLAT_CRASH_URL["${_cp}"]="$(printf '%s' "${_cv}" | cut -d',' -f1 | tr -d '[:space:]')"
+            _PLAT_CRASH_SYM["${_cp}"]="$(printf '%s' "${_cv}" | cut -d',' -f2 | tr -d '[:space:]')"
+          done <<< "${INPUT_PLATFORM_CRASHLYTICS}"
+        fi
+
         # The authoritative artifact size, keyed by platform, straight from the
         # build that produced it.
         declare -A _PLAT_BYTES _PLAT_TYPE
@@ -495,6 +515,7 @@ runs:
         FILES_ATTACH_NAMES=()   # platform names for files to attach
         FILES_ATTACH_PATHS=()   # corresponding temp zip paths
         PLATFORM_ROWS=""        # markdown for the 📦 Artifacts embed field
+        CRASH_ROWS=""           # markdown for the 🔥 Crashlytics embed field
 
         for PLAT_ENTRY in \
             "Android:${INPUT_RESULT_ANDROID:-skipped}" \
@@ -642,6 +663,21 @@ runs:
           fi
           # skipped / cancelled / blocked: DELIVERY stays empty
 
+          # ── Firebase Crashlytics: the app's crash page, and whether this
+          # build's native symbols reached it (without them native frames are
+          # bare addresses).
+          _P_CRASH="${_PLAT_CRASH_URL[${PLAT}]:-}"
+          if [ "${RESULT}" = "success" ] && [ -n "${_P_CRASH}" ]; then
+            # Its own field: the artifact row of a Firebase build is already
+            # near Discord's 1024-character limit (the signed direct link).
+            case "${_PLAT_CRASH_SYM[${PLAT}]:-}" in
+              true)  _CRASH_SYM_TXT=" · symbols ✅ uploaded" ;;
+              false) _CRASH_SYM_TXT=" · symbols ❌ not uploaded" ;;
+              *)     _CRASH_SYM_TXT="" ;;
+            esac
+            CRASH_ROWS="${CRASH_ROWS}**${PLAT}**: [open crashes](${_P_CRASH})${_CRASH_SYM_TXT}"$'\n'
+          fi
+
           # ── Diagnostic suffix: · ⚠️ N · ❌ N · [📄 logs](...) ─────────────
           DIAG_SUFFIX=""
           if [ -n "${_P_ERR}" ] || [ -n "${_P_WARN}" ]; then
@@ -700,7 +736,7 @@ runs:
         # Build Info lines (Android: arch / APK / Play; iOS: bundle / output).
         MSG_PLATFORMS="${INPUT_ONLY_PLATFORMS:-}"
         IOS_ARTIFACT_TYPE="${_PLAT_TYPE[iOS]:-}"
-        export PLATFORM_ROWS N_ATTACHMENTS ATTACH_NAMES_PIPE EMBED_TIMESTAMP MSG_PLATFORMS IOS_ARTIFACT_TYPE
+        export PLATFORM_ROWS CRASH_ROWS N_ATTACHMENTS ATTACH_NAMES_PIPE EMBED_TIMESTAMP MSG_PLATFORMS IOS_ARTIFACT_TYPE
 
         PAYLOAD_PY="/tmp/discord_payload_$$.py"
         cat > "${PAYLOAD_PY}" << 'DISCORD_PY'
@@ -738,6 +774,7 @@ runs:
         failed_stage     = os.environ.get('INPUT_FAILED_STAGE', '').strip()
         configuration    = os.environ.get('INPUT_CONFIGURATION', '').strip()
         platform_rows    = os.environ.get('PLATFORM_ROWS', '')
+        crash_rows       = os.environ.get('CRASH_ROWS', '').strip()
         embed_timestamp  = os.environ.get('EMBED_TIMESTAMP', '')
         n_attach         = int(os.environ.get('N_ATTACHMENTS', '0'))
         attach_pipe      = os.environ.get('ATTACH_NAMES_PIPE', '')
@@ -798,6 +835,12 @@ runs:
                 platforms_value = platforms_value[:1023] + '…'
             fields.append({'name': '\U0001f4e6 Artifacts',
                            'value': platforms_value,
+                           'inline': False})
+
+        # ── 🔥 Crashlytics — where this build's crashes land ─────────────────
+        if crash_rows:
+            fields.append({'name': '\U0001f525 Crashlytics',
+                           'value': crash_rows[:1024],
                            'inline': False})
 
         # Row 1: Branch | Trigger | Duration

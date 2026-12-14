@@ -163,7 +163,12 @@ def publish(tmp_path, monkeypatch, net, targets=(R2,), extra=()):
 def versions_output(tmp_path, root, monkeypatch, net, extra=()):
     out = tmp_path / "out.txt"
     code = run(root, monkeypatch, net, extra=["--github-output", str(out)] + list(extra))
-    return code, (json.loads(out.read_text().split("=", 1)[1]) if out.exists() else None)
+    return code, (output_lines(out)["versions"] if out.exists() else None)
+
+
+def output_lines(path):
+    """key -> JSON value of each `key=value` line publish wrote to --github-output."""
+    return {k: json.loads(v) for k, v in (line.split("=", 1) for line in path.read_text().splitlines() if "=" in line)}
 
 
 # ── Upload ───────────────────────────────────────────────────────────────────
@@ -783,3 +788,20 @@ def test_public_reads_send_a_user_agent_cdns_accept():
     pc.read_public_json(f"https://cdn.example.com/{PROJECT}/y.json", opener=Net({}))
     assert seen == [pc.PUBLIC_USER_AGENT, pc.PUBLIC_USER_AGENT]
     assert not pc.PUBLIC_USER_AGENT.lower().startswith("python")
+
+
+# ── Release notification details ─────────────────────────────────────────────
+
+def test_details_say_what_each_version_holds_and_where_it_went(tmp_path, monkeypatch):
+    root = tmp_path / "ServerData"
+    make_assets(root)
+    out = tmp_path / "out.txt"
+    assert run(root, monkeypatch, FakeNet(), extra=["--github-output", str(out)]) == 0
+    details = output_lines(out)["details"]
+    assert len(details) == 1
+    entry = details[0]
+    assert entry["kind"] == "assets" and entry["platform"] == PLATFORM
+    assert entry["version"] == output_lines(out)["versions"][f"assets-{PLATFORM}"]
+    assert entry["files"] > 0
+    assert entry["storages"] == [{"id": "r2", "ok": True, "uploaded": entry["storages"][0]["uploaded"],
+                                  "skipped": entry["storages"][0]["skipped"]}]

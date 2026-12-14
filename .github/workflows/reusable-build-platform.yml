@@ -187,6 +187,15 @@ on:
         default: false
         type: boolean
 
+      crashlytics-symbols:
+        description: |
+          Android: upload *.symbols.zip (written next to the APK/AAB by the build profile's Debug Symbols
+          setting) to Firebase Crashlytics after delivery, on this runner. Needs FIREBASE_SERVICE_ACCOUNT_JSON
+          (role: Firebase Crash Symbol Uploader) and the FIREBASE_APP_ID_ANDROID variable. Never fails the build.
+        required: false
+        default: false
+        type: boolean
+
       content-target-platform:
         description: "Remote content with platform=Addressables: the platform the content is for (Android | iOS | WebGL | Windows64 | Linux64)."
         required: false
@@ -2022,6 +2031,34 @@ jobs:
           android-package-name:   ${{ vars.ANDROID_PACKAGE_NAME }}
           ios-app-id:             ${{ vars.IOS_APP_ID }}
 
+      # ── Step 11a': Crashlytics symbols ────────────────────────────────────
+      # Unity writes *.symbols.zip next to the APK/AAB, but with firebase
+      # storage the build folder is never uploaded as an artifact, so the
+      # symbols exist only on this runner. Upload them here, after delivery,
+      # so Crashlytics can name IL2CPP, Burst and Unity frames in native
+      # crashes. Never fails the build: a crash report without names is still
+      # a crash report.
+      - name: Set up Node for the Firebase CLI
+        if: ${{ always() && inputs.crashlytics-symbols && inputs.platform == 'Android' && steps.manifest.outputs.artifact-path != '' }}
+        continue-on-error: true
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Upload Crashlytics symbols
+        id: crashlytics-symbols
+        if: ${{ always() && inputs.crashlytics-symbols && inputs.platform == 'Android' && steps.manifest.outputs.artifact-path != '' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          ARTIFACT_PATH:                 ${{ steps.manifest.outputs.artifact-path }}
+          FIREBASE_APP_ID:               ${{ vars.FIREBASE_APP_ID_ANDROID }}
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          FIREBASE_TOOLS_VERSION:        ${{ vars.FIREBASE_TOOLS_VERSION || '15.39.0' }}
+          ANDROID_PACKAGE_NAME:          ${{ vars.ANDROID_PACKAGE_NAME }}
+        run: |
+          python3 .toolkit/scripts/android/upload_crashlytics_symbols.py --artifact "${ARTIFACT_PATH}"
+
       # ── Step 11b: Surface what the log says ────────────────────────────────
       # A failed Unity build used to say "Process completed with exit code 1"
       # and leave the reason inside an 8 MB Editor.log in an artifact. The one
@@ -2146,6 +2183,8 @@ jobs:
           LOG_FOUND:                   ${{ steps.unity-log.outputs.log-found }}
           DOWNLOAD_URL:                ${{ steps.publish.outputs.download-url }}
           DIRECT_URL:                  ${{ steps.publish.outputs.direct-url }}
+          CRASHLYTICS_URL:             ${{ steps.crashlytics-symbols.outputs.crashlytics-url }}
+          SYMBOLS_UPLOADED:            ${{ steps.crashlytics-symbols.outputs.symbols-uploaded }}
           # BUILD_DURATION comes from "Compute build duration" via GITHUB_ENV.
         run: |
           SCRIPT=.toolkit/scripts/build/write_build_result.py

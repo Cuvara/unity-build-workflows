@@ -164,6 +164,7 @@ by the `platform-thread-ids` input of `discord-upload-build`.
 | Workflow | Job | Condition | Platform(s) |
 |---|---|---|---|
 | `unity-pipeline.yml` | `notify-discord` | `if: always()` — fires on success, failure, and cancelled | Every platform of the run, each to its own thread |
+| `publish-content.yml` | `notify` | `if: always()`; one message per content release (Assets / Data) in the webhook's **own channel**, never a thread (a `thread_id` in the URL is dropped). The caller passes `DISCORD_WEBHOOK_URL`, `build-result`, `content`, `platforms` and runs the workflow with `if: always()` (see `templates/consumer-12-content-release.yml`); the content builds themselves get no webhook, so they post nothing | Content / Release |
 | `pipeline-*-release.yml` | `report` | `if: always()`; posts to the `production` thread of its platform from `.github/discord.json` (same lookup and variable overrides as builds). The caller passes `DISCORD_WEBHOOK_URL` | Store releases (Release / Android, iOS, WebGL, Windows, Linux) |
 
 The `unity-build.yml` workflows that notified on their own were removed in 7.0.0 ([MIGRATION_V7.md](MIGRATION_V7.md)).
@@ -249,6 +250,21 @@ Each row format:
 | `([linked])` | File exceeded threshold — links to the Actions run instead |
 | ⚠️ / ❌ counts | The build leg read a Unity Editor log (`logMeasured` in its result file; the counts are its log summary's). Omitted for a lane that wrote none — Docker / game-ci — rather than shown as 0 |
 | 📄 logs link | Logs artifact ID is available |
+
+### 🔥 Crashlytics block (full-width field)
+
+Present when an Android leg ran with `crashlytics-symbols: true`. One row per such
+platform, kept out of the Artifacts block because a Firebase build's row (signed
+direct link) is already near Discord's 1024-character field limit:
+
+```
+**Android**: [open crashes](<console url>) · symbols ✅ uploaded
+```
+
+The link is the app's Crashlytics page in the Firebase console: the project from
+`FIREBASE_SERVICE_ACCOUNT_JSON`, the package from the APK's manifest (or the
+`ANDROID_PACKAGE_NAME` variable for an AAB). `symbols ❌ not uploaded` means native
+frames of this build's crashes stay unsymbolicated; the build log says why.
 
 ---
 

@@ -125,6 +125,16 @@ on:
         default: false
         type: boolean
 
+      crashlytics-symbols:
+        description: |
+          Android: upload the native symbols Unity wrote next to the APK/AAB (*.symbols.zip, from the
+          build profile's Debug Symbols setting) to Firebase Crashlytics on the build runner, right after
+          delivery. Uses FIREBASE_SERVICE_ACCOUNT_JSON (role: Firebase Crash Symbol Uploader) and
+          FIREBASE_APP_ID_ANDROID. Never fails the build.
+        required: false
+        default: false
+        type: boolean
+
       content-platform:
         description: "Remote content (remote-content: assets | data): the platform the content is for (Android | iOS | WebGL | Windows64 | Linux64)."
         required: false
@@ -1361,6 +1371,7 @@ jobs:
       # Embedded Assets: each platform builds the current Assets for itself and embeds them in its player.
       # A dedicated server (LinuxServer) loads no content: it builds as before.
       embed-assets:        ${{ inputs.embed-assets && matrix.platform != 'LinuxServer' }}
+      crashlytics-symbols: ${{ inputs.crashlytics-symbols && matrix.platform == 'Android' }}
       android-export-type: ${{ needs.resolve-config.outputs.android-export-type }}
       toolkit-ref:         ${{ needs.resolve-config.outputs.toolkit-ref }}
       submodule-auth:      ${{ inputs.submodule-auth || 'token' }}
@@ -1986,6 +1997,8 @@ jobs:
           commit-author:       ${{ steps.ctx.outputs.commit-author }}
           build-duration:      ${{ steps.ctx.outputs.build-duration }}
           platform-diagnostics: ${{ steps.diag.outputs.platform-diagnostics }}
+          # Android with crashlytics-symbols: a Crashlytics link per platform.
+          platform-crashlytics: ${{ steps.diag.outputs.platform-crashlytics }}
           # The size the build itself measured. Discord used to re-derive it by
           # zipping a downloaded directory, which answers a different question
           # (how big is a zip of the artifact) and answers 0 when the directory

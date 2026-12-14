@@ -12,6 +12,11 @@
 # never here. Logic: scripts/content/publish_content.py; layout, storages and
 # the game side: docs/REMOTE_CONTENT.md.
 #
+# With DISCORD_WEBHOOK_URL, one message per release goes to the webhook's own
+# channel (never a thread): the version each platform got, or what failed. For
+# that the caller runs this workflow even when a content build failed
+# (`if: always()`) and passes `build-result`; nothing is published then.
+#
 # Caller: templates/consumer-12-content-release.yml
 
 name: Publish remote content
@@ -64,10 +69,36 @@ on:
         required: false
         default: 'v9'
         type: string
+      build-result:
+        description: >-
+          Result of the caller's content builds (needs.build.result). Anything but
+          success publishes nothing and only reports. Default success: a caller that
+          runs this only after its builds succeeded need not pass it.
+        required: false
+        default: 'success'
+        type: string
+      content:
+        description: What is released (Data, Assets, Data + Assets), for the Discord message.
+        required: false
+        default: ''
+        type: string
+      platforms:
+        description: Platforms of the release (Android + iOS), for the Discord message.
+        required: false
+        default: ''
+        type: string
+      data-version:
+        description: Blueprint data version asked for ('' = the active one), for the Discord message.
+        required: false
+        default: ''
+        type: string
     outputs:
       versions:
         description: 'JSON {"assets-<platform>" | "data-<platform>": version} of what was published.'
         value: ${{ jobs.publish.outputs.versions }}
+      details:
+        description: 'JSON list, one entry per version published: kind, platform, version, files, bytes, storages.'
+        value: ${{ jobs.publish.outputs.details }}
     secrets:
       CONTENT_STORAGE_CREDENTIALS:
         description: >-
@@ -78,6 +109,11 @@ on:
       HUB_TOKEN:
         description: Bearer token of the hub endpoint. Optional.
         required: false
+      DISCORD_WEBHOOK_URL:
+        description: >-
+          Discord webhook for the release message, posted in its own channel (a
+          thread_id in the URL is dropped). Optional: no message without it.
+        required: false
 
 permissions:
   contents: read
@@ -87,6 +123,8 @@ jobs:
   publish:
     name: Publish content
     # A clean GitHub machine: no Unity needed, and the storage keys stay off the shared build machines.
+    # A failed or cancelled content build publishes nothing; the notify job reports it.
+    if: inputs.build-result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     # Version numbers are allocated here: two publishes of one repository never run at once.
@@ -95,6 +133,7 @@ jobs:
       cancel-in-progress: false
     outputs:
       versions: ${{ steps.publish.outputs.versions }}
+      details: ${{ steps.publish.outputs.details }}
     steps:
       - name: Checkout toolkit
         uses: actions/checkout@v4
@@ -134,3 +173,42 @@ jobs:
             --root ServerData --only "$STORAGES" --hub-url "$HUB_URL" \
             --notes "$NOTES" --commit-subject "$SUBJECT" \
             --github-output "$GITHUB_OUTPUT" "${EXTRA[@]}"
+
+  notify:
+    name: Notify Discord
+    needs: publish
+    # Also after a failed build or publish: that is the message people need most.
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout toolkit
+        uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          repository: ${{ inputs.toolkit-repo }}
+          ref: ${{ inputs.toolkit-ref }}
+          path: .toolkit
+          persist-credentials: false
+          sparse-checkout: scripts/content
+
+      - name: Post the release to Discord
+        continue-on-error: true
+        shell: bash
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          BUILD_RESULT: ${{ inputs.build-result }}
+          PUBLISH_RESULT: ${{ needs.publish.result }}
+          CONTENT: ${{ inputs.content }}
+          PLATFORMS: ${{ inputs.platforms }}
+          NOTES: ${{ inputs.notes }}
+          DATA_VERSION: ${{ inputs.data-version }}
+          DETAILS: ${{ needs.publish.outputs.details }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          SCRIPT=.toolkit/scripts/content/notify_content_discord.py
+          if [ -f "${SCRIPT}" ]; then
+            python3 "${SCRIPT}"
+          else
+            echo "::warning::${SCRIPT} not found in ${{ inputs.toolkit-ref }}: no Discord message."
+          fi

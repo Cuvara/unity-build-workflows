@@ -106,7 +106,13 @@ public URLs (in priority order) and compares:
 | Data release | `remote-content: data`, `build-addressables: true`, platform `None`, `content-platform`, `content-release-id` (`d-…`), optional `content-data-version` | the Addressables job builds the data release for `content-platform` and uploads `remote-content-<platform>-data` (its own name: one run may build a platform's Assets and its data) |
 
 Then the caller runs `publish-content.yml`, which downloads every
-`remote-content-*` artifact of the run and publishes it.
+`remote-content-*` artifact of the run and publishes it. With the
+`DISCORD_WEBHOOK_URL` secret its `notify` job posts the release to the webhook's
+own channel (not a build thread): the version, files, size and storages of each
+platform, or the failed jobs. For a failed build to be posted as well, call it
+with `if: always() && needs.plan.result == 'success'` and pass
+`build-result: ${{ needs.build.result }}` (it then publishes nothing), plus
+`content`, `platforms` and `data-version` for the message.
 
 - **Release ids** are checked before Unity starts: `a-YYYYMMDD-HHMMSS-xxxxxx` for Assets
   (an empty one is made by the job, as for an app build), `d-YYYYMMDD-HHMMSS-xxxxxx` for

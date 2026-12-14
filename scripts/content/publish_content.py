@@ -645,6 +645,7 @@ def run_publish(args, opener=None):
     commit_subject = (args.commit_subject or "").strip()
     failed = False
     outputs = {}
+    details = []
     for report_path, report in loaded:
         uploaded_report = versioned(report, versions[id(report)], notes, commit_subject)
         outputs[f"{kind_of(report)}-{report['platform']}"] = uploaded_report["version"]
@@ -685,9 +686,17 @@ def run_publish(args, opener=None):
                     handle.write(f"| {r['id']} | {'ok, ' + str(r.get('uploaded')) + ' uploaded' if r['ok'] else 'FAILED: ' + r.get('error', '')} |\n")
                 handle.write("\nServe it from the hub: Content > Releases.\n\n")
 
+        details.append({"kind": kind_of(report), "platform": report["platform"],
+                        "version": uploaded_report["version"], "files": len(report["files"]),
+                        "bytes": int(report.get("totalBytes", 0) or 0),
+                        "storages": [{k: r[k] for k in ("id", "ok", "uploaded", "skipped", "error") if k in r}
+                                     for r in results]})
+
     if args.github_output:
         with open(args.github_output, "a", encoding="utf-8") as handle:
             handle.write(f"versions={json.dumps(outputs, separators=(',', ':'))}\n")
+            # What each version holds and where it went, for the release notification.
+            handle.write(f"details={json.dumps(details, separators=(',', ':'))}\n")
     return 1 if failed else 0
 
 
