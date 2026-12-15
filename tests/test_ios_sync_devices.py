@@ -136,6 +136,8 @@ def test_fastfile_lane():
     # fastlane rejects "adhoc: ..., development: false" ("You can't enable both"): only one key is passed.
     assert "development:" not in lane.replace("{ development: true }", "")
     assert "adhoc:" not in lane.replace("{ adhoc: true }", "")
+    # The action returns a UUID, not the file: the path comes from lane_context (run #139 got "None").
+    assert "lane_context[SharedValues::SIGH_PROFILE_PATH]" in lane
     # Nothing to register: no ASC call at all.
     assert lane.index("if from_template && missing.empty?") < lane.index("configure_asc_api_key")
     # Another profile than the template (app-store secret): downloaded, regenerated only when a device is missing.

@@ -476,6 +476,11 @@ platform :ios do
         output_path:                         out_dir,
         filename:                            "synced.mobileprovision",
       )
+      # The action returns the profile's UUID (nil with skip_install); the file is in lane_context.
+      path = lane_context[SharedValues::SIGH_PROFILE_PATH].to_s
+      path = File.join(out_dir, "synced.mobileprovision") if path.empty?
+      UI.user_error!("get_provisioning_profile wrote no profile (looked for #{path})") unless File.exist?(path)
+      path
     end
 
     if from_template

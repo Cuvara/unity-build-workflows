@@ -45,6 +45,11 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
 
 ### Fixed
 
+- **`ios-sync-firebase-devices` signs with the regenerated profile.** The lane took the
+  return value of `get_provisioning_profile` as the profile's path, but that value is the UUID (nil
+  with `skip_install`). The profile was regenerated on Apple, then the step reported "a profile at
+  'None'" and the build signed with the old one. The path now comes from `SIGH_PROFILE_PATH`.
+
 - **`ios-sync-firebase-devices` regenerates the profile.** The lane passed both `adhoc:` and
   `development:` (one of them `false`) to `get_provisioning_profile`, which fastlane refuses
   ("You can't enable both :development and :adhoc"): the devices were registered, but the build
