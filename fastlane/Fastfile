@@ -459,10 +459,11 @@ platform :ios do
     end
     UI.user_error!("No certificate on the account matches the one in '#{info['name']}'") unless cert
 
+    # sigh refuses :adhoc and :development together even when one is false: pass only the one in use.
+    type_option = target_type == "development" ? { development: true } : { adhoc: true }
     fetch = lambda do |force|
       get_provisioning_profile(
-        adhoc:                               target_type == "ad-hoc",
-        development:                         target_type == "development",
+        **type_option,
         app_identifier:                      info["bundle_id"],
         team_id:                             info["team_id"],
         provisioning_name:                   target_name,

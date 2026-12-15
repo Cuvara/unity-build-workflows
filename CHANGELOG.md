@@ -45,6 +45,11 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
 
 ### Fixed
 
+- **`ios-sync-firebase-devices` regenerates the profile.** The lane passed both `adhoc:` and
+  `development:` (one of them `false`) to `get_provisioning_profile`, which fastlane refuses
+  ("You can't enable both :development and :adhoc"): the devices were registered, but the build
+  signed with the old profile. Only the option in use is passed now.
+
 - **A signed iOS leg reports its IPA.** The build result (Discord, final report) took the type,
   name and size of the unsigned Xcode project Unity wrote, so a 332 MB signed IPA delivered to
   Firebase was posted as "3416 MB · Xcode project (unsigned)". Once the IPA manifest is

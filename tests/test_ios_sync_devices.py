@@ -133,6 +133,9 @@ def test_fastfile_lane():
                  "register_devices(", "get_provisioning_profile(", "force:", "cert_id:",
                  "provisioning_name:", "ignore_profiles_with_different_name: true"):
         assert call in lane, call
+    # fastlane rejects "adhoc: ..., development: false" ("You can't enable both"): only one key is passed.
+    assert "development:" not in lane.replace("{ development: true }", "")
+    assert "adhoc:" not in lane.replace("{ adhoc: true }", "")
     # Nothing to register: no ASC call at all.
     assert lane.index("if from_template && missing.empty?") < lane.index("configure_asc_api_key")
     # Another profile than the template (app-store secret): downloaded, regenerated only when a device is missing.
