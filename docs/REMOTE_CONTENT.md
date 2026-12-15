@@ -113,6 +113,9 @@ platform, or the failed jobs. For a failed build to be posted as well, call it
 with `if: always() && needs.plan.result == 'success'` and pass
 `build-result: ${{ needs.build.result }}` (it then publishes nothing), plus
 `content`, `platforms` and `data-version` for the message.
+`content-transfer: direct` publishes what the build jobs staged instead ([Transfer](#transfer)).
+`content-publish: false` still builds (and embeds) the content but uploads nothing; the
+caller then runs no `publish-content.yml`.
 
 - **Release ids** are checked before Unity starts: `a-YYYYMMDD-HHMMSS-xxxxxx` for Assets
   (an empty one is made by the job, as for an app build), `d-YYYYMMDD-HHMMSS-xxxxxx` for
@@ -140,6 +143,41 @@ with `if: always() && needs.plan.result == 'success'` and pass
 
 Tip: with remote content on, set `ADDRESSABLES_*_ENABLED=false`, or the
 standalone Addressables job also builds (for Linux) on every push.
+
+### Transfer
+
+How `ServerData/` gets from a build job to `publish-content.yml` (`content-transfer`):
+
+| `content-transfer` | Build job | `publish-content.yml` |
+|---|---|---|
+| `artifact` (default) | uploads the artifact `remote-content-<platform>` | `transfer: artifact`: downloads them; `delete-artifacts: true` deletes them once published (the calling job grants `permissions: actions: write`, else it warns) |
+| `direct` | `publish_content.py stage`: bundles to their final place on every storage of `content-targets` (`content-storages` narrows it), the rest of the build to `_staging/<release id>/<platform>/`, `staged.json` last | `transfer: direct`, `release-id`, `staged-platforms`: `fetch-staged` reads the small files back over the public URLs, `publish` numbers and uploads the version (bundles already there are skipped), `clean-staged` deletes the staging keys |
+
+`direct` uses no Actions artifact storage, so a GitHub Free quota never blocks a build. It
+needs `content-targets`, one `content-release-id` for every platform, and the
+`CONTENT_STORAGE_CREDENTIALS` secret passed to `unity-pipeline.yml`: the storage keys are
+then on the build machines (as `BUILD_DELIVERY=r2` puts the R2 keys there), not only on the
+clean publish runner.
+
+```
+_staging/{releaseId}/{platform}/{project}/{platform}/assets/{releaseId}/...   the build's non-bundle files and its report (no-store)
+_staging/{releaseId}/{platform}/staged.json                                   marker: project, platform, kind, report, files (written last)
+```
+
+`_staging/` sits outside `{project}/`, which is what the hub lists, so a staged build is
+never a version. Numbering, the asset schema check and the hub registration stay in the
+publish job, once for every platform.
+
+**A failed upload never fails the build.** Both upload steps are `continue-on-error`:
+the app is still signed, exported and delivered, the job summary warns, and
+`publish-content.yml` reports it: with `direct`, a platform in `staged-platforms` that has no
+`staged.json` is published without (the others get their version) and the job fails
+naming it.
+
+Leftovers are harmless: bundles uploaded before a refused publish (asset schema break) are
+content-hashed and unreferenced, and a staging folder whose publish never ran is never
+served. Add an R2 lifecycle rule that expires `_staging/` after a few days (e.g. 7) to
+remove them.
 
 ### Content update against a baseline
 
@@ -268,6 +306,18 @@ python3 scripts/content/publish_content.py publish --root ServerData [--targets 
 ```
 
 Exit 1 when any storage failed; the other storages are still published.
+
+Direct transfer ([Transfer](#transfer)):
+
+```bash
+python3 scripts/content/publish_content.py stage --root ServerData [--release-id ID] [--platform P] [--targets '<json>'] [--only r2]
+python3 scripts/content/publish_content.py fetch-staged --root ServerData --release-id ID --platforms Android,iOS [--github-output FILE]
+python3 scripts/content/publish_content.py clean-staged --release-id ID --platforms Android,iOS
+```
+
+`fetch-staged` exits 0 when some platforms are missing and writes `found=` / `missing=`
+to `--github-output`; `publish` then skips a bundle the storage already has even when it is
+not in `--root`, and fails that storage when it has neither.
 
 - A storage that cannot be read while numbering is left out of the run and
   reported failed; the others get the version.

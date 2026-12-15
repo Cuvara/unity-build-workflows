@@ -805,3 +805,133 @@ def test_details_say_what_each_version_holds_and_where_it_went(tmp_path, monkeyp
     assert entry["files"] > 0
     assert entry["storages"] == [{"id": "r2", "ok": True, "uploaded": entry["storages"][0]["uploaded"],
                                   "skipped": entry["storages"][0]["skipped"]}]
+
+
+# ── Direct transfer: stage, fetch-staged, clean-staged ───────────────────────
+
+STAGING = f"_staging/{ASSETS_RELEASE}/{PLATFORM}/"
+
+
+def stage(root, monkeypatch, net, targets=(R2,), extra=()):
+    monkeypatch.setenv("CONTENT_STORAGE_CREDENTIALS", json.dumps(CREDS))
+    argv = ["stage", "--root", str(root), "--targets", json.dumps(list(targets)),
+            "--release-id", ASSETS_RELEASE] + list(extra)
+    return pc.main(argv, opener=net)
+
+
+def test_stage_puts_bundles_in_place_and_the_rest_under_staging_marker_last(tmp_path, monkeypatch):
+    root = tmp_path / "ServerData"
+    make_assets(root)
+    net = FakeNet()
+    assert stage(root, monkeypatch, net) == 0
+    urls = [r.full_url for r in net.puts()]
+    base = "https://acc.r2.cloudflarestorage.com/content/"
+    assert urls[0] == base + f"{PROJECT}/{PLATFORM}/bundles/remote_abc.bundle"
+    assert urls[-1] == base + STAGING + "staged.json"
+    staged = [u for u in urls[1:]]
+    assert all(u.startswith(base + STAGING) for u in staged)
+    assert base + STAGING + f"{PROJECT}/{PLATFORM}/assets/{ASSETS_RELEASE}/assets-build.json" in staged
+    assert not any("/assets/1." in u for u in urls), "staging allocates no version"
+    for request in net.puts()[1:]:
+        assert request.get_header("Cache-control") == pc.NO_STORE
+    marker = net.put_json("staged.json")[0]
+    assert marker["platform"] == PLATFORM and marker["releaseId"] == ASSETS_RELEASE and marker["kind"] == "assets"
+    assert marker["report"] == f"{PROJECT}/{PLATFORM}/assets/{ASSETS_RELEASE}/assets-build.json"
+    assert not any("/bundles/" in f for f in marker["files"])
+
+
+def test_stage_skips_a_bundle_already_on_the_storage(tmp_path, monkeypatch):
+    root = tmp_path / "ServerData"
+    make_assets(root)
+    net = FakeNet(existing={"remote_abc.bundle": 10})
+    assert stage(root, monkeypatch, net) == 0
+    assert not any(r.full_url.endswith("remote_abc.bundle") for r in net.puts())
+
+
+def test_stage_with_another_release_id_finds_nothing(tmp_path, monkeypatch):
+    root = tmp_path / "ServerData"
+    make_assets(root)
+    monkeypatch.setenv("CONTENT_STORAGE_CREDENTIALS", json.dumps(CREDS))
+    argv = ["stage", "--root", str(root), "--targets", json.dumps([R2]), "--release-id", "a-20990101-000000-000000"]
+    assert pc.main(argv, opener=FakeNet()) == 1
+
+
+def test_stage_one_storage_failing_still_stages_the_other(tmp_path, monkeypatch):
+    root = tmp_path / "ServerData"
+    make_assets(root)
+    net = FakeNet(fail_host="r2.cloudflarestorage.com")
+    assert stage(root, monkeypatch, net, targets=(R2, CCD)) == 1
+    assert any(r.full_url == "https://upload.example/x" for r in net.puts())
+
+
+class StagedNet(FakeNet):
+    """Serves what a FakeNet `stage` run uploaded on the R2 public URL; the bundles exist on the storage."""
+
+    def __init__(self, uploads, **kwargs):
+        super().__init__(existing={"/bundles/": 10}, **kwargs)
+        prefix = "https://acc.r2.cloudflarestorage.com/content/"
+        self.files = {r.full_url[len(prefix):]: r.data for r in uploads if r.full_url.startswith(prefix)}
+
+    def __call__(self, request, timeout=None):
+        url = request.full_url
+        if request.get_method() == "GET" and url.startswith("https://cdn.example.com/"):
+            key = urllib.parse.unquote(url[len("https://cdn.example.com/"):])
+            if key in self.files:
+                self.requests.append(request)
+                return FakeResponse(200, self.files[key])
+        return super().__call__(request, timeout)
+
+
+def staged_uploads(tmp_path, monkeypatch):
+    root = tmp_path / "build" / "ServerData"
+    make_assets(root)
+    net = FakeNet()
+    assert stage(root, monkeypatch, net) == 0
+    return net.puts()
+
+
+def test_fetch_staged_then_publish_needs_no_bundle_locally(tmp_path, monkeypatch):
+    net = StagedNet(staged_uploads(tmp_path, monkeypatch))
+    root = tmp_path / "publish" / "ServerData"
+    out = tmp_path / "out.txt"
+    argv = ["fetch-staged", "--root", str(root), "--targets", json.dumps([R2]), "--release-id", ASSETS_RELEASE,
+            "--platforms", f"{PLATFORM},iOS", "--github-output", str(out)]
+    assert pc.main(argv, opener=net) == 0
+    assert f"found={PLATFORM}\nmissing=iOS\n" == out.read_text()
+    assert not (root / PROJECT / PLATFORM / "bundles").exists()
+    assert (root / PROJECT / PLATFORM / "assets" / ASSETS_RELEASE / "assets-build.json").is_file()
+
+    net.requests.clear()
+    assert run(root, monkeypatch, net) == 0
+    urls = [r.full_url for r in net.puts()]
+    assert not any(u.endswith(".bundle") for u in urls), "bundles were staged by the build job"
+    assert urls[-1].endswith(f"/{ASSETS}/assets-build.json")
+
+
+def test_publish_fails_a_storage_where_a_bundle_was_not_staged(tmp_path, monkeypatch):
+    net = StagedNet(staged_uploads(tmp_path, monkeypatch))
+    root = tmp_path / "publish" / "ServerData"
+    argv = ["fetch-staged", "--root", str(root), "--targets", json.dumps([R2]), "--release-id", ASSETS_RELEASE,
+            "--platforms", PLATFORM]
+    assert pc.main(argv, opener=net) == 0
+    net.existing = {}
+    assert run(root, monkeypatch, net) == 1
+
+
+def test_clean_staged_deletes_every_staged_key_and_the_marker(tmp_path, monkeypatch):
+    uploads = staged_uploads(tmp_path, monkeypatch)
+    net = StagedNet(uploads)
+    argv = ["clean-staged", "--targets", json.dumps([R2]), "--release-id", ASSETS_RELEASE, "--platforms", PLATFORM]
+    assert pc.main(argv, opener=net) == 0
+    deleted = [r.full_url for r in net.requests if r.get_method() == "DELETE"]
+    staged = [r.full_url for r in uploads if STAGING in r.full_url]
+    assert sorted(deleted) == sorted(staged)
+    assert deleted[-1].endswith("staged.json")
+
+
+def test_fetch_staged_refuses_a_path_outside_server_data(tmp_path, monkeypatch):
+    marker = {"files": ["../evil.txt"], "kind": "assets"}
+    net = FakeNet(public={STAGING + "staged.json": marker})
+    argv = ["fetch-staged", "--root", str(tmp_path / "S"), "--targets", json.dumps([R2]),
+            "--release-id", ASSETS_RELEASE, "--platforms", PLATFORM]
+    assert pc.main(argv, opener=net) == 1

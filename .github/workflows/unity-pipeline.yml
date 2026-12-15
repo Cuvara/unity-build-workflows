@@ -135,6 +135,31 @@ on:
         default: false
         type: boolean
 
+      content-publish:
+        description: |
+          Remote content (remote-content or embed-assets): hand ServerData/ on for publishing. false = the
+          content is still built (and embedded) but nothing is uploaded; run no publish-content.yml then.
+        required: false
+        default: true
+        type: boolean
+
+      content-transfer:
+        description: |
+          Remote content: how ServerData/ reaches publish-content.yml. artifact = the GitHub artifact
+          remote-content-<platform> (counts against the Actions storage quota); direct = each build job
+          uploads it to the storages (bundles in place, the rest under _staging/<release id>/), which needs
+          content-targets and the CONTENT_STORAGE_CREDENTIALS secret; call publish-content.yml with
+          transfer: direct. A failed upload never fails the build (docs/REMOTE_CONTENT.md).
+        required: false
+        default: 'artifact'
+        type: string
+
+      content-storages:
+        description: "Remote content, content-transfer direct: comma-separated storage ids of content-targets to upload to (empty = all)."
+        required: false
+        default: ''
+        type: string
+
       content-platform:
         description: "Remote content (remote-content: assets | data): the platform the content is for (Android | iOS | WebGL | Windows64 | Linux64)."
         required: false
@@ -346,6 +371,11 @@ on:
         required: false
       R2_SECRET_ACCESS_KEY:
         description: Cloudflare R2 secret key, used only when BUILD_DELIVERY=r2.
+        required: false
+      CONTENT_STORAGE_CREDENTIALS:
+        description: >-
+          Remote content with content-transfer direct: the storage keys (JSON keyed by
+          storage id, the secret publish-content.yml takes). Optional otherwise.
         required: false
       FIREBASE_SERVICE_ACCOUNT_JSON:
         description: >-
@@ -1274,6 +1304,9 @@ jobs:
       content-data-version:    ${{ inputs.content-data-version }}
       content-targets:         ${{ inputs.content-targets }}
       content-project:         ${{ inputs.content-project }}
+      content-publish:         ${{ inputs.content-publish }}
+      content-transfer:        ${{ inputs.content-transfer }}
+      content-storages:        ${{ inputs.content-storages }}
       assets-baseline:         ${{ inputs.assets-baseline }}
       assets-baseline-env:     ${{ inputs.assets-baseline-env }}
       # Assets or a data release builds no player, so the node says what it builds instead of the
@@ -1317,6 +1350,7 @@ jobs:
       SUBMODULE_SSH_KEY: ${{ secrets.SUBMODULE_SSH_KEY }}
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      CONTENT_STORAGE_CREDENTIALS: ${{ secrets.CONTENT_STORAGE_CREDENTIALS }}
 
   # ════════════════════════════════════════════════════════════════════════════
   # STAGE 03 — BUILD ARTIFACTS  (one matrix job, not one job per platform)
@@ -1372,6 +1406,11 @@ jobs:
       # A dedicated server (LinuxServer) loads no content: it builds as before.
       embed-assets:        ${{ inputs.embed-assets && matrix.platform != 'LinuxServer' }}
       crashlytics-symbols: ${{ inputs.crashlytics-symbols && matrix.platform == 'Android' }}
+      # Where the embedded Assets go for publishing (artifact, or staged on the storages: direct).
+      content-publish:     ${{ inputs.content-publish }}
+      content-transfer:    ${{ inputs.content-transfer }}
+      content-storages:    ${{ inputs.content-storages }}
+      content-targets:     ${{ inputs.content-targets }}
       android-export-type: ${{ needs.resolve-config.outputs.android-export-type }}
       toolkit-ref:         ${{ needs.resolve-config.outputs.toolkit-ref }}
       submodule-auth:      ${{ inputs.submodule-auth || 'token' }}
@@ -1407,6 +1446,7 @@ jobs:
       SUBMODULE_SSH_KEY: ${{ secrets.SUBMODULE_SSH_KEY }}
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      CONTENT_STORAGE_CREDENTIALS: ${{ secrets.CONTENT_STORAGE_CREDENTIALS }}
       IOS_DISTRIBUTION_CERTIFICATE_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_BASE64 }}
       IOS_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
       IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}

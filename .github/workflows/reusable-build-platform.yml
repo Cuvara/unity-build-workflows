@@ -196,6 +196,33 @@ on:
         default: false
         type: boolean
 
+      content-publish:
+        description: |
+          Remote content: hand the built ServerData/ on for publishing (the artifact, or staging on the
+          storages with content-transfer direct). false = the content is still built (and embedded with
+          embed-assets) but nothing is uploaded; the caller then runs no publish-content.yml.
+        required: false
+        default: true
+        type: boolean
+
+      content-transfer:
+        description: |
+          Remote content: how ServerData/ reaches publish-content.yml.
+          artifact = the GitHub artifact remote-content-<platform> (counts against the Actions storage quota);
+          direct   = this job uploads it to the storages itself (`publish_content.py stage`: bundles in place,
+                     the rest under _staging/<release id>/), with content-targets and the
+                     CONTENT_STORAGE_CREDENTIALS secret; publish-content.yml runs with transfer: direct.
+          Either way a failed upload does not fail the build: publish-content.yml reports it.
+        required: false
+        default: 'artifact'
+        type: string
+
+      content-storages:
+        description: "Remote content, content-transfer direct: comma-separated storage ids of content-targets to upload to (empty = all)."
+        required: false
+        default: ''
+        type: string
+
       content-target-platform:
         description: "Remote content with platform=Addressables: the platform the content is for (Android | iOS | WebGL | Windows64 | Linux64)."
         required: false
@@ -461,6 +488,11 @@ on:
         required: false
       R2_SECRET_ACCESS_KEY:
         description: Cloudflare R2 secret key, when build-delivery is `r2`.
+        required: false
+      CONTENT_STORAGE_CREDENTIALS:
+        description: >-
+          Remote content with content-transfer direct: the storage keys, JSON keyed by
+          storage id (the same secret publish-content.yml takes). Optional otherwise.
         required: false
       UNITY_EMAIL:
         description: Unity account email. Required for docker lane activation.
@@ -1133,6 +1165,7 @@ jobs:
           BASELINE:       ${{ inputs.assets-baseline }}
           BASELINE_ENV:   ${{ inputs.assets-baseline-env }}
           UNITY_VER:      ${{ inputs.unity-version }}
+          CONTENT_TRANSFER: ${{ inputs.content-transfer }}
         run: |
           set -Eeuo pipefail
           # ServerData/ is deleted below: never outside the workspace.
@@ -1145,6 +1178,10 @@ jobs:
             echo "::error::content-mode is for platform=Addressables (got '${INPUT_MODE}' on ${PLATFORM}); a player build embeds Assets with embed-assets."
             exit 1
           fi
+          case "${CONTENT_TRANSFER:-artifact}" in
+            artifact|direct) ;;
+            *) echo "::error::content-transfer must be artifact or direct (got '${CONTENT_TRANSFER}')."; exit 1 ;;
+          esac
           case "${CONTENT_MODE}" in
             assets|data) ;;
             *) echo "::error::content-mode must be '', assets or data (got '${CONTENT_MODE}'): full, update and pack were removed in toolkit v9 (docs/REMOTE_CONTENT.md)."; exit 1 ;;
@@ -1812,8 +1849,14 @@ jobs:
       # ServerData/ holds {project}/{platform}/bundles and assets/<release id>/
       # (assets-build.json) or data/<release id>/ (data-build.json);
       # publish-content.yml uploads it to the storages under a version.
+      #
+      # content-publish false uploads nothing. A failed upload (e.g. the Actions
+      # artifact storage quota) never stops the build: the app still gets signed,
+      # exported and delivered; publish-content.yml reports the missing content.
       - name: Upload remote content
-        if: ${{ env.CONTENT_MODE != '' && steps.ios-guard.outputs.blocked != 'true' }}
+        id: content-upload
+        if: ${{ env.CONTENT_MODE != '' && inputs.content-publish && inputs.content-transfer == 'artifact' && steps.ios-guard.outputs.blocked != 'true' }}
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           # A data release gets its own name: one run may build a platform's Assets and its data.
@@ -1822,6 +1865,46 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ inputs.artifact-retention-days }}
           compression-level: 0
+
+      # content-transfer direct: no artifact. Bundles go to their final place on
+      # every storage, the rest of the build to _staging/<release id>/<platform>/;
+      # publish-content.yml (transfer: direct) numbers and publishes it.
+      - name: Stage remote content
+        id: content-stage
+        if: ${{ env.CONTENT_MODE != '' && inputs.content-publish && inputs.content-transfer == 'direct' && steps.ios-guard.outputs.blocked != 'true' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          PROJECT:                     ${{ inputs.project-path }}
+          TARGETS:                     ${{ inputs.content-targets }}
+          STORAGES:                    ${{ inputs.content-storages }}
+          CONTENT_STORAGE_CREDENTIALS: ${{ secrets.CONTENT_STORAGE_CREDENTIALS }}
+        run: |
+          set -Eeuo pipefail
+          if [[ -z "${TARGETS:-}" ]]; then
+            echo "::error::content-transfer direct needs content-targets (the CONTENT_TARGETS storage list)."
+            exit 1
+          fi
+          if [[ -z "${CONTENT_STORAGE_CREDENTIALS:-}" ]]; then
+            echo "::error::content-transfer direct needs the CONTENT_STORAGE_CREDENTIALS secret passed to the pipeline."
+            exit 1
+          fi
+          PY=python3; command -v python3 >/dev/null 2>&1 || PY=python
+          "${PY}" .toolkit/scripts/content/publish_content.py stage \
+            --root "${PROJECT:-.}/ServerData" --release-id "${CONTENT_RELEASE_ID:-}" \
+            --targets "${TARGETS}" --only "${STORAGES:-}"
+
+      - name: Report remote content upload
+        if: ${{ steps.content-upload.outcome == 'failure' || steps.content-stage.outcome == 'failure' }}
+        shell: bash
+        env:
+          PLATFORM: ${{ env.CONTENT_BUILD_TARGET }}
+        run: |
+          set -Eeuo pipefail
+          MSG="Remote content for ${PLATFORM} was not uploaded. The build continues; Publish content reports the missing platform."
+          echo "::warning::${MSG}"
+          echo "> [!WARNING]" >> "${GITHUB_STEP_SUMMARY}"
+          echo "> ${MSG}" >> "${GITHUB_STEP_SUMMARY}"
 
       # ── Step 11a-ios: Sign & Export IPA (iOS release only) ────────────────
       # Folded into the platform build so that non-iOS builds have no

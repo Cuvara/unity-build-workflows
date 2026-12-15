@@ -232,6 +232,7 @@ def test_prepare_data_release(build_job, tmp_path, version, params):
 @pytest.mark.parametrize("env,message", [
     *[({"CONTENT_MODE": mode, "CONTENT_BUILD_TARGET": "Android"}, "full, update and pack were removed") for mode in OLD_MODES],
     ({"CONTENT_MODE": "partial", "CONTENT_BUILD_TARGET": "Android"}, "content-mode must be"),
+    ({"CONTENT_MODE": "assets", "CONTENT_BUILD_TARGET": "Android", "CONTENT_TRANSFER": "s3"}, "content-transfer must be"),
     ({"PLATFORM": "Android", "INPUT_MODE": "assets", "CONTENT_MODE": "", "CONTENT_BUILD_TARGET": "Android"},
      "content-mode is for platform=Addressables"),
     ({"CONTENT_MODE": "assets"}, "needs content-target-platform"),
@@ -499,8 +500,13 @@ def test_publish_reads_secrets_only_through_env(publish_wf):
 
 
 def test_publish_runs_on_a_hosted_runner_with_read_only_permissions(publish_wf):
-    assert publish_wf["permissions"] == {"contents": "read", "actions": "read"}
+    # Job-level, not workflow-level: a nested job may not ask for more than the caller grants (even skipped), so
+    # cleanup-artifacts takes the caller's token as granted instead of requesting actions: write.
+    assert "permissions" not in publish_wf
+    assert publish_wf["jobs"]["publish"]["permissions"] == {"contents": "read", "actions": "read"}
     assert publish_wf["jobs"]["publish"]["runs-on"] == "ubuntu-latest"
+    assert "permissions" not in publish_wf["jobs"]["cleanup-artifacts"]
+    assert publish_wf["jobs"]["notify"]["permissions"] == {"contents": "read", "actions": "read"}
 
 
 def test_publish_merges_every_platform_into_one_server_data(publish_wf):
@@ -630,3 +636,75 @@ def test_build_templates_embed_assets_and_can_publish_them(path, pipeline_wf, pu
     assert publish["with"]["toolkit-ref"] == "v9"
     assert publish["with"]["toolkit-repo"] == build["uses"].split("/.github/")[0]
     _check_call(publish, publish_wf, f"{path.name} publish-assets")
+
+
+# ── Transfer: artifact | direct, content-publish, and never failing the build ─
+
+def test_transfer_inputs_on_the_platform_and_the_pipeline(platform_wf, pipeline_wf):
+    for wf in (platform_wf, pipeline_wf):
+        inputs = triggers(wf)["workflow_call"]["inputs"]
+        assert inputs["content-publish"]["type"] == "boolean" and inputs["content-publish"]["default"] is True
+        assert inputs["content-transfer"]["type"] == "string" and inputs["content-transfer"]["default"] == "artifact"
+        assert inputs["content-storages"]["default"] == ""
+        secrets = triggers(wf)["workflow_call"]["secrets"]
+        assert secrets["CONTENT_STORAGE_CREDENTIALS"]["required"] is False
+
+
+def test_upload_remote_content_never_fails_the_build_and_honours_publish_and_transfer(build_job):
+    step = step_named(build_job, "Upload remote content")
+    assert step["continue-on-error"] is True
+    assert "inputs.content-publish" in step["if"]
+    assert "inputs.content-transfer == 'artifact'" in step["if"]
+
+
+def test_stage_remote_content_runs_for_direct_and_keeps_the_secret_in_env(build_job):
+    step = step_named(build_job, "Stage remote content")
+    assert step["id"] == "content-stage" and step["continue-on-error"] is True
+    cond = step["if"]
+    assert "env.CONTENT_MODE != ''" in cond and "inputs.content-publish" in cond
+    assert "inputs.content-transfer == 'direct'" in cond and "always()" not in cond
+    assert step["env"]["CONTENT_STORAGE_CREDENTIALS"] == "${{ secrets.CONTENT_STORAGE_CREDENTIALS }}"
+    assert "secrets." not in step["run"]
+    assert "publish_content.py stage" in step["run"] and "CONTENT_RELEASE_ID" in step["run"]
+    steps = steps_of(build_job)
+    assert step_index(build_job, "content-prep") < steps.index(step) < step_index(build_job, "ios-find-project")
+
+
+def test_a_failed_content_upload_is_reported_before_signing(build_job):
+    step = step_named(build_job, "Report remote content upload")
+    assert "steps.content-upload.outcome == 'failure'" in step["if"]
+    assert "steps.content-stage.outcome == 'failure'" in step["if"]
+    assert steps_of(build_job).index(step) < step_index(build_job, "ios-find-project")
+
+
+def test_pipeline_passes_transfer_inputs_and_the_secret_to_both_callees(pipeline_wf):
+    callees = [job for job in pipeline_wf["jobs"].values()
+               if job.get("uses") == "./.github/workflows/reusable-build-platform.yml"]
+    passing = [job for job in callees if "content-transfer" in (job.get("with") or {})]
+    assert len(passing) == 2, "the Addressables job and the player matrix"
+    for job in passing:
+        w = job["with"]
+        assert w["content-publish"] == "${{ inputs.content-publish }}"
+        assert w["content-transfer"] == "${{ inputs.content-transfer }}"
+        assert w["content-storages"] == "${{ inputs.content-storages }}"
+        assert w["content-targets"] == "${{ inputs.content-targets }}"
+        assert job["secrets"]["CONTENT_STORAGE_CREDENTIALS"] == "${{ secrets.CONTENT_STORAGE_CREDENTIALS }}"
+
+
+def test_publish_direct_fetches_publishes_cleans_and_reports_missing(publish_wf):
+    inputs = triggers(publish_wf)["workflow_call"]["inputs"]
+    assert inputs["transfer"]["default"] == "artifact"
+    assert inputs["delete-artifacts"]["default"] is False
+    assert inputs["staged-platforms"]["default"] == ""
+    job = publish_wf["jobs"]["publish"]
+    assert step_named(job, "Download content")["if"] == "${{ inputs.transfer == 'artifact' }}"
+    fetch = step_named(job, "Fetch staged content")
+    assert "fetch-staged" in fetch["run"] and "secrets." not in str(fetch)
+    assert "steps.fetch.outputs.found != ''" in step_named(job, "Publish")["if"]
+    clean = step_named(job, "Clean staging")
+    assert "steps.publish.outcome == 'success'" in clean["if"]
+    assert clean["env"]["CONTENT_STORAGE_CREDENTIALS"] == "${{ secrets.CONTENT_STORAGE_CREDENTIALS }}"
+    missing = step_named(job, "Missing platforms")
+    assert "!cancelled()" in missing["if"] and "exit 1" in missing["run"]
+    cleanup = publish_wf["jobs"]["cleanup-artifacts"]
+    assert "inputs.delete-artifacts" in cleanup["if"] and "needs.publish.result == 'success'" in cleanup["if"]

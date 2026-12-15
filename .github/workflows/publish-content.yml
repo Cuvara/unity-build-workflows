@@ -17,6 +17,13 @@
 # that the caller runs this workflow even when a content build failed
 # (`if: always()`) and passes `build-result`; nothing is published then.
 #
+# transfer: direct — the build jobs ran with content-transfer: direct and uploaded
+# the content themselves (no GitHub artifact, no Actions storage quota): bundles in
+# place, the rest under _staging/<release id>/<platform>/. This job reads the small
+# files back, publishes as above, then deletes the staging keys. A platform of
+# staged-platforms whose build did not stage its content is published without,
+# and fails this job.
+#
 # Caller: templates/consumer-12-content-release.yml
 
 name: Publish remote content
@@ -59,6 +66,34 @@ on:
         required: false
         default: 'remote-content-*'
         type: string
+      transfer:
+        description: >-
+          How the content arrives: artifact (the remote-content-* artifacts) or direct
+          (staged on the storages by the build jobs, content-transfer: direct).
+        required: false
+        default: 'artifact'
+        type: string
+      release-id:
+        description: >-
+          transfer direct: the content release id(s) the builds used (content-release-id;
+          comma-separated for more than one).
+        required: false
+        default: ''
+        type: string
+      staged-platforms:
+        description: >-
+          transfer direct: the content platforms expected (comma-separated, e.g. Android,iOS).
+          One missing is published without, and fails the job.
+        required: false
+        default: ''
+        type: string
+      delete-artifacts:
+        description: >-
+          transfer artifact: delete this run's content artifacts once they are published, to
+          free Actions storage. The calling job must grant `actions: write`.
+        required: false
+        default: false
+        type: boolean
       toolkit-repo:
         description: Toolkit repository (owner/repo) the publish script comes from.
         required: false
@@ -115,13 +150,15 @@ on:
           thread_id in the URL is dropped). Optional: no message without it.
         required: false
 
-permissions:
-  contents: read
-  actions: read
+# No workflow-level permissions: a nested job may not ask for more than the caller
+# grants, even when it is skipped, so each job narrows the caller's token itself.
 
 jobs:
   publish:
     name: Publish content
+    permissions:
+      contents: read
+      actions: read
     # A clean GitHub machine: no Unity needed, and the storage keys stay off the shared build machines.
     # A failed or cancelled content build publishes nothing; the notify job reports it.
     if: inputs.build-result == 'success'
@@ -144,15 +181,50 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/content
 
+      - name: Check inputs
+        shell: bash
+        env:
+          TRANSFER:   ${{ inputs.transfer }}
+          RELEASE_ID: ${{ inputs.release-id }}
+          PLATFORMS:  ${{ inputs.staged-platforms }}
+        run: |
+          set -Eeuo pipefail
+          case "${TRANSFER}" in
+            artifact) ;;
+            direct)
+              if [[ -z "${RELEASE_ID}" || -z "${PLATFORMS}" ]]; then
+                echo "::error::transfer direct needs release-id and staged-platforms."
+                exit 1
+              fi ;;
+            *) echo "::error::transfer must be artifact or direct (got '${TRANSFER}')."; exit 1 ;;
+          esac
+
       - name: Download content
+        if: ${{ inputs.transfer == 'artifact' }}
         uses: actions/download-artifact@v4
         with:
           pattern: ${{ inputs.artifact-pattern }}
           path: ServerData
           merge-multiple: true
 
+      - name: Fetch staged content
+        id: fetch
+        if: ${{ inputs.transfer == 'direct' }}
+        shell: bash
+        env:
+          CONTENT_TARGETS: ${{ inputs.targets }}
+          STORAGES:        ${{ inputs.storages }}
+          RELEASE_ID:      ${{ inputs.release-id }}
+          PLATFORMS:       ${{ inputs.staged-platforms }}
+        run: |
+          set -Eeuo pipefail
+          python3 .toolkit/scripts/content/publish_content.py fetch-staged \
+            --root ServerData --release-id "$RELEASE_ID" --platforms "$PLATFORMS" \
+            --only "$STORAGES" --github-output "$GITHUB_OUTPUT"
+
       - name: Publish
         id: publish
+        if: ${{ inputs.transfer == 'artifact' || steps.fetch.outputs.found != '' }}
         shell: bash
         env:
           CONTENT_TARGETS: ${{ inputs.targets }}
@@ -174,11 +246,69 @@ jobs:
             --notes "$NOTES" --commit-subject "$SUBJECT" \
             --github-output "$GITHUB_OUTPUT" "${EXTRA[@]}"
 
+      - name: Clean staging
+        if: ${{ inputs.transfer == 'direct' && steps.publish.outcome == 'success' }}
+        shell: bash
+        env:
+          CONTENT_TARGETS:             ${{ inputs.targets }}
+          STORAGES:                    ${{ inputs.storages }}
+          RELEASE_ID:                  ${{ inputs.release-id }}
+          PLATFORMS:                   ${{ steps.fetch.outputs.found }}
+          CONTENT_STORAGE_CREDENTIALS: ${{ secrets.CONTENT_STORAGE_CREDENTIALS }}
+        run: |
+          set -Eeuo pipefail
+          python3 .toolkit/scripts/content/publish_content.py clean-staged \
+            --release-id "$RELEASE_ID" --platforms "$PLATFORMS" --only "$STORAGES"
+
+      - name: Missing platforms
+        if: ${{ !cancelled() && inputs.transfer == 'direct' && steps.fetch.outputs.missing != '' }}
+        shell: bash
+        env:
+          MISSING: ${{ steps.fetch.outputs.missing }}
+        run: |
+          set -Eeuo pipefail
+          echo "::error::No content was staged for: ${MISSING}. Their build jobs did not upload it (see their \"Stage remote content\" step); the other platforms were published."
+          exit 1
+
+  # transfer artifact, delete-artifacts: the content artifacts are published, so they
+  # no longer need Actions storage. It uses the caller's token as granted (the calling
+  # job gives `actions: write`); without that, it warns and leaves them to expire.
+  cleanup-artifacts:
+    name: Delete content artifacts
+    needs: publish
+    if: ${{ inputs.transfer == 'artifact' && inputs.delete-artifacts && needs.publish.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Delete content artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PATTERN:  ${{ inputs.artifact-pattern }}
+          RUN_ID:   ${{ github.run_id }}
+        run: |
+          set -Eeuo pipefail
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts" \
+            --jq '.artifacts[] | "\(.id) \(.name)"' |
+          while read -r ID NAME; do
+            # shellcheck disable=SC2053 # PATTERN is a glob on purpose
+            if [[ "${NAME}" == ${PATTERN} ]]; then
+              if gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ID}" >/dev/null; then
+                echo "Deleted ${NAME}"
+              else
+                echo "::warning::Could not delete ${NAME}: give the calling job 'permissions: actions: write'. It expires with its retention."
+              fi
+            fi
+          done
+
   notify:
     name: Notify Discord
     needs: publish
     # Also after a failed build or publish: that is the message people need most.
     if: always()
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

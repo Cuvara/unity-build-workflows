@@ -37,6 +37,12 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
 
 ### Changed
 
+- **A failed remote content upload no longer fails the build.** "Upload remote content" (and the
+  new "Stage remote content") are `continue-on-error`: the app is still signed, exported and
+  delivered; the job summary warns and `publish-content.yml` reports the missing platform
+  (with `direct`, it publishes the others and fails naming it).
+- `publish-content.yml` declares its permissions per job instead of for the workflow.
+- `unity-pipeline.yml` passes `content-targets` to the player rows too.
 - **Discord platform variables take priority over legacy environment names.**
   Set `DISCORD_THREAD_ID_ANDROID` / `DISCORD_THREAD_ID_IOS` in each GitHub
   Environment; the environment-scoped resolver passes the routes to Notify
@@ -50,6 +56,16 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
 
 ### Added
 
+- **Remote content without GitHub artifacts: `content-transfer: direct`** (`unity-pipeline.yml`,
+  `reusable-build-platform.yml`). Each build job uploads its content to the storages itself
+  (`publish_content.py stage`: bundles in place, the rest under `_staging/<release id>/<platform>/`);
+  `publish-content.yml` with `transfer: direct`, `release-id` and `staged-platforms` numbers and
+  publishes it (`fetch-staged`, `publish`, `clean-staged`). A GitHub Free Actions storage quota
+  no longer blocks app builds. Needs `content-targets` and the new optional
+  `CONTENT_STORAGE_CREDENTIALS` secret on the pipeline. Default stays `artifact`.
+- **`content-publish`** (boolean, default `true`): `false` builds and embeds the content but
+  uploads nothing, for a caller that will not run `publish-content.yml`.
+- **`publish-content.yml` `delete-artifacts`**: deletes the run's content artifacts once published.
 - **Environment-scoped Unity Build Profiles.** `UNITY_BUILD_PROFILES` selects
   per-platform profiles in the selected GitHub Environment, with repository
   fallback. A non-empty `build-profiles` input still wins, and unset values

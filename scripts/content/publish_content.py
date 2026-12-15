@@ -60,6 +60,11 @@ version whose report is present is complete on that storage.
 Exit code: 0 when every storage got every file, 1 otherwise. One storage
 failing does not stop the others.
 
+Direct transfer (no GitHub artifact): `stage` runs in the build job and puts the
+bundles in place and the rest of the build under _staging/{releaseId}/{platform}/;
+`fetch-staged` reads that back (public URLs, no bundles) for `publish`, and
+`clean-staged` deletes it once published.
+
 `fetch-baseline` runs before an Assets build: it downloads a published Assets
 version (by default the latest one of the asset schema) with its
 addressables_content_state.bin and every bundle it lists, over the storages'
@@ -201,6 +206,15 @@ class S3Storage:
             if response.status not in (200, 201):
                 raise RuntimeError(f"unexpected status {response.status}")
 
+    def delete(self, key):
+        try:
+            with self._request("DELETE", key) as response:
+                if response.status not in (200, 204):
+                    raise RuntimeError(f"unexpected status {response.status}")
+        except urllib.error.HTTPError as exc:
+            if exc.code != 404:
+                raise
+
 
 # ── Unity Cloud Content Delivery ─────────────────────────────────────────────
 
@@ -254,6 +268,11 @@ class CcdStorage:
         with self.opener(request, timeout=600) as response:
             if response.status not in (200, 201, 204):
                 raise RuntimeError(f"unexpected status {response.status}")
+
+    def delete(self, key):
+        entry = self._entry(key)
+        if entry and entry.get("entryid"):
+            self._call("DELETE", f"{self.base}/entries/{entry['entryid']}/")
 
 
 KINDS = {"r2": S3Storage, "s3": S3Storage, "ccd": CcdStorage}
@@ -511,11 +530,16 @@ def publish_to(storage, report, uploaded_report, uploaded_types, root, dry_run=F
     for item in items:
         local = Path(root) / item["path"]
         key = moved[item["path"]]
+        if "/bundles/" in key:
+            # A staged build (`stage`) uploaded its bundles from the build machine: they are on the storage, not here.
+            size = local.stat().st_size if local.is_file() else item.get("size")
+            if storage.exists(key, size):
+                skipped += 1
+                continue
+            if not local.is_file():
+                raise FileNotFoundError(f"{key} is neither on the storage nor in {root} (was it staged?)")
         if not local.is_file():
             raise FileNotFoundError(f"{local} (listed in the report) does not exist")
-        if "/bundles/" in key and storage.exists(key, local.stat().st_size):
-            skipped += 1
-            continue
         if not dry_run:
             storage.put(key, local.read_bytes(), content_type(key), cache_control(key))
         uploaded += 1
@@ -700,6 +724,178 @@ def run_publish(args, opener=None):
     return 1 if failed else 0
 
 
+# ── Direct transfer: stage on the build machine, publish from the clean one ───
+#
+# `stage` runs in the build job (no GitHub artifact): the bundles go straight to their final place on every storage
+# (content-hashed, so they are safe there before any version exists), the other files of the build and its report
+# to _staging/{releaseId}/{platform}/, and staged.json last as the marker. `fetch-staged`, in the publish job, reads
+# the small files back over the public URLs into a ServerData tree without bundles; `publish` then numbers and
+# uploads the version as usual (bundles already there are skipped); `clean-staged` deletes the staging keys.
+# _staging/ sits outside {project}/, which is what the hub lists.
+
+STAGING_DIR = "_staging"
+STAGED_FILE = "staged.json"
+NO_STORE = "no-store"
+
+
+def staging_prefix(release_id, platform):
+    return f"{STAGING_DIR}/{release_id}/{platform}/"
+
+
+def split_list(value):
+    return [v.strip() for v in (value or "").split(",") if v.strip()]
+
+
+def load_targets(args):
+    """(every target, the targets --only selects); raises ValueError on a bad list."""
+    targets = json.loads(args.targets) if args.targets else parse_json_env("CONTENT_TARGETS", [])
+    if not targets:
+        raise ValueError("No storage: set CONTENT_TARGETS (a JSON list) or pass --targets.")
+    for target in targets:
+        if not isinstance(target, dict) or not target.get("id"):
+            raise ValueError("every CONTENT_TARGETS entry needs an 'id'")
+    only = set(split_list(getattr(args, "only", "")))
+    unknown = sorted(only - {t["id"] for t in targets})
+    if unknown:
+        raise ValueError(f"--only names storages that are not in CONTENT_TARGETS: {', '.join(unknown)}")
+    return targets, [t for t in targets if not only or t["id"] in only]
+
+
+def stage_to(storage, report, report_path, root):
+    """Uploads one build to one storage for a later `publish`. Returns (uploaded, skipped)."""
+    uploaded = skipped = 0
+    prefix = staging_prefix(report["releaseId"], report["platform"])
+    report_rel = Path(report_path).relative_to(root).as_posix()
+    staged = []
+    items = sorted(report["files"], key=lambda f: (0 if "/bundles/" in f["path"] else 1, f["path"]))
+    for item in items:
+        path = item["path"]
+        if path == report_rel:
+            continue
+        local = Path(root) / path
+        if not local.is_file():
+            raise FileNotFoundError(f"{local} (listed in the report) does not exist")
+        if "/bundles/" in path:
+            if storage.exists(path, local.stat().st_size):
+                skipped += 1
+                continue
+            storage.put(path, local.read_bytes(), content_type(path), cache_control(path))
+        else:
+            storage.put(prefix + path, local.read_bytes(), content_type(path), NO_STORE)
+            staged.append(path)
+        uploaded += 1
+    storage.put(prefix + report_rel, Path(report_path).read_bytes(), "application/json", NO_STORE)
+    staged.append(report_rel)
+    marker = {"schema": 1, "kind": kind_of(report), "project": report["project"], "platform": report["platform"],
+              "releaseId": report["releaseId"], "report": report_rel, "files": staged}
+    storage.put(prefix + STAGED_FILE, json.dumps(marker, indent=2).encode(), "application/json", NO_STORE)
+    return uploaded + 2, skipped
+
+
+def run_stage(args, opener=None):
+    _, targets = load_targets(args)
+    credentials = parse_json_env(args.credentials_env, {})
+    release_ids = set(split_list(args.release_id))
+    platforms = set(split_list(args.platform))
+    loaded = [(path, load_report(path)) for path in find_reports(args.root)]
+    loaded = [(path, r) for path, r in loaded
+              if (not release_ids or r["releaseId"] in release_ids) and (not platforms or r["platform"] in platforms)]
+    if not loaded:
+        error(f"No {ASSETS_REPORT_FILE} or {DATA_REPORT_FILE} under {args.root} for release {args.release_id or 'any'}: "
+              "was remote content built?")
+        return 1
+    failed = False
+    for path, report in loaded:
+        log(f"Staging {kind_of(report)} {report['releaseId']} ({report['platform']}): {len(report['files'])} file(s), "
+            f"{report.get('totalBytes', 0) / 1048576:.1f} MB")
+        for target in targets:
+            try:
+                storage = make_storage(target, credentials, opener)
+                uploaded, skipped = stage_to(storage, report, path, args.root)
+                log(f"  {target['id']}: {uploaded} uploaded, {skipped} already there")
+            except Exception as exc:  # one storage failing must not stop the others
+                failed = True
+                error(f"Storage '{target['id']}' failed to stage {report['releaseId']} ({report['platform']}): {exc}")
+    return 1 if failed else 0
+
+
+def read_staged(targets, release_id, platform, opener=None):
+    """(target, staged.json) from the first readable storage that has this build staged, or (None, None)."""
+    for target in sorted(targets, key=lambda t: t.get("priority", 0)):
+        base = target.get("public_base_url")
+        if not base:
+            continue
+        try:
+            marker = read_public_json(public_url(base, staging_prefix(release_id, platform) + STAGED_FILE), opener)
+        except Exception as exc:
+            warn(f"{target['id']}: could not read the staged {platform} build ({exc}); trying the next storage.")
+            continue
+        if marker is not None:
+            return target, marker
+    return None, None
+
+
+def run_fetch_staged(args, opener=None):
+    _, targets = load_targets(args)
+    release_ids = split_list(args.release_id)
+    platforms = split_list(args.platforms)
+    if not release_ids or not platforms:
+        raise ValueError("fetch-staged needs --release-id and --platforms")
+    found, missing = [], []
+    for platform in platforms:
+        got = False
+        for release_id in release_ids:
+            target, marker = read_staged(targets, release_id, platform, opener)
+            if marker is None:
+                continue
+            prefix = staging_prefix(release_id, platform)
+            for path in marker.get("files") or []:
+                if ".." in Path(path).parts or Path(path).is_absolute():
+                    raise ValueError(f"staged path '{path}' leaves the ServerData folder")
+                data = read_public_bytes(public_url(target["public_base_url"], prefix + path), opener)
+                if data is None:
+                    raise FileNotFoundError(f"{prefix}{path} is listed in {STAGED_FILE} but missing on {target['id']}")
+                local = Path(args.root) / path
+                local.parent.mkdir(parents=True, exist_ok=True)
+                local.write_bytes(data)
+            log(f"Fetched the staged {marker.get('kind')} build {release_id} ({platform}) from {target['id']}.")
+            got = True
+        (found if got else missing).append(platform)
+    for platform in missing:
+        error(f"No staged content for {platform} (release {', '.join(release_ids)}): its build did not upload it; "
+              "see the build job's \"Stage remote content\" step.")
+    if args.github_output:
+        with open(args.github_output, "a", encoding="utf-8") as out:
+            out.write(f"found={','.join(found)}\n")
+            out.write(f"missing={','.join(missing)}\n")
+    return 0
+
+
+def run_clean_staged(args, opener=None):
+    _, targets = load_targets(args)
+    credentials = parse_json_env(args.credentials_env, {})
+    failed = False
+    for release_id in split_list(args.release_id):
+        for platform in split_list(args.platforms):
+            prefix = staging_prefix(release_id, platform)
+            _, marker = read_staged(targets, release_id, platform, opener)
+            if marker is None:
+                continue
+            for target in targets:
+                try:
+                    storage = make_storage(target, credentials, opener)
+                    for path in marker.get("files") or []:
+                        storage.delete(prefix + path)
+                    storage.delete(prefix + STAGED_FILE)
+                except Exception as exc:  # leftovers are harmless: _staging/ is never served
+                    failed = True
+                    warn(f"Storage '{target['id']}': could not clean {prefix} ({exc})")
+            log(f"Cleaned {prefix}")
+    if failed:
+        warn("Some staging keys are left; an R2 lifecycle rule on _staging/ removes them (docs/REMOTE_CONTENT.md).")
+    return 0
+
+
 # ── Baseline for an Assets content update ────────────────────────────────────
 
 def read_public_bytes(url, opener=None):
@@ -878,10 +1074,39 @@ def main(argv=None, opener=None):
     fetch.add_argument("--targets", help="storage list JSON (default: CONTENT_TARGETS)")
     fetch.add_argument("--github-output", default="", help="append version= and state= here")
 
+    stage = sub.add_parser("stage", help="upload a build from the build machine for a later publish (no artifact)")
+    stage.add_argument("--root", required=True, help="the ServerData folder (holds {project}/{platform}/...)")
+    stage.add_argument("--release-id", default="", help="only the builds of these release ids (comma-separated)")
+    stage.add_argument("--platform", default="", help="only the builds of these platforms (comma-separated)")
+    stage.add_argument("--targets", help="storage list JSON (default: CONTENT_TARGETS)")
+    stage.add_argument("--only", help="comma-separated storage ids to stage to")
+    stage.add_argument("--credentials-env", default="CONTENT_STORAGE_CREDENTIALS")
+
+    fetch_staged = sub.add_parser("fetch-staged", help="download staged builds (without bundles) to publish them")
+    fetch_staged.add_argument("--root", required=True, help="the ServerData folder to fill")
+    fetch_staged.add_argument("--release-id", required=True, help="the release id(s) the builds used (comma-separated)")
+    fetch_staged.add_argument("--platforms", required=True, help="the platforms expected (comma-separated)")
+    fetch_staged.add_argument("--targets", help="storage list JSON (default: CONTENT_TARGETS)")
+    fetch_staged.add_argument("--only", help="comma-separated storage ids to read from")
+    fetch_staged.add_argument("--github-output", default="", help="append found= and missing= here")
+
+    clean = sub.add_parser("clean-staged", help="delete the staging keys of published builds")
+    clean.add_argument("--release-id", required=True)
+    clean.add_argument("--platforms", required=True)
+    clean.add_argument("--targets", help="storage list JSON (default: CONTENT_TARGETS)")
+    clean.add_argument("--only", help="comma-separated storage ids to clean")
+    clean.add_argument("--credentials-env", default="CONTENT_STORAGE_CREDENTIALS")
+
     args = parser.parse_args(argv)
     try:
         if args.command == "fetch-baseline":
             return run_fetch_baseline(args, opener)
+        if args.command == "stage":
+            return run_stage(args, opener)
+        if args.command == "fetch-staged":
+            return run_fetch_staged(args, opener)
+        if args.command == "clean-staged":
+            return run_clean_staged(args, opener)
         return run_publish(args, opener)
     except ValueError as exc:
         error(str(exc))

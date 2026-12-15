@@ -134,6 +134,12 @@ jobs:
       environment: ${{ inputs.environment }}
       build-addressables: ${{ inputs.content == 'Addressables' }}
       embed-assets: ${{ startsWith(inputs.content, 'Embed Assets') }}
+      # Upload the embedded Assets for publishing only when they will be published.
+      # The default transfer is a GitHub artifact (Actions storage quota). To skip it, add
+      # content-transfer: direct, content-targets: vars.CONTENT_TARGETS and a content-release-id
+      # shared by every platform, pass CONTENT_STORAGE_CREDENTIALS, and call publish-content.yml
+      # with transfer: direct, release-id and staged-platforms (docs/REMOTE_CONTENT.md#transfer).
+      content-publish: ${{ inputs.content == 'Embed Assets + publish' }}
       run-tests: ${{ inputs.run-tests }}
       test-mode: ${{ inputs.test-mode }}
       unity-version: ${{ inputs.unity-version }}
