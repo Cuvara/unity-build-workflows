@@ -140,6 +140,9 @@ jobs:
       # shared by every platform, pass CONTENT_STORAGE_CREDENTIALS, and call publish-content.yml
       # with transfer: direct, release-id and staged-platforms (docs/REMOTE_CONTENT.md#transfer).
       content-publish: ${{ inputs.content == 'Embed Assets + publish' }}
+      # iOS on Firebase: register the testers' devices and regenerate the ad-hoc profile before
+      # signing, so nobody adds UDIDs by hand (ASC key role Admin; docs/IOS_SIGNING.md).
+      ios-sync-firebase-devices: true
       run-tests: ${{ inputs.run-tests }}
       test-mode: ${{ inputs.test-mode }}
       unity-version: ${{ inputs.unity-version }}

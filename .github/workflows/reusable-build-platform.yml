@@ -187,6 +187,17 @@ on:
         default: false
         type: boolean
 
+      ios-sync-firebase-devices:
+        description: |
+          iOS delivered to Firebase (build-delivery firebase, sign-ios): before signing, register the
+          Firebase testers' devices on the Apple Developer account and, when IOS_PROVISIONING_PROFILE_BASE64
+          lacks one, regenerate that profile (same name, type, app id, certificate) and sign with it.
+          Needs APP_STORE_CONNECT_* (role: Admin), FIREBASE_SERVICE_ACCOUNT_JSON (role: Firebase App
+          Distribution Admin) and FIREBASE_APP_ID_IOS. Never fails the build: on failure it signs with
+          the secret profile. docs/IOS_SIGNING.md
+        required: false
+        default: false
+        type: boolean
       crashlytics-symbols:
         description: |
           Android: upload *.symbols.zip (written next to the APK/AAB by the build profile's Debug Symbols
@@ -1940,6 +1951,30 @@ jobs:
             echo "deployment-target=${TARGET}" >> "${GITHUB_OUTPUT}"
           fi
 
+      # Firebase tester devices: register them and regenerate the profile that lacks one, so this
+      # build installs on every device a tester registered (docs/IOS_SIGNING.md). On failure the
+      # build signs with the secret profile, as without the input.
+      - name: iOS — Setup Fastlane (devices)
+        if: ${{ inputs.ios-sync-firebase-devices && inputs.sign-ios && inputs.platform == 'iOS' && inputs.build-delivery == 'firebase' && steps.ios-guard.outputs.blocked != 'true' }}
+        continue-on-error: true
+        uses: ./.toolkit/.github/actions/setup-fastlane
+
+      - name: iOS — Sync Firebase tester devices
+        id: ios-devices
+        if: ${{ inputs.ios-sync-firebase-devices && inputs.sign-ios && inputs.platform == 'iOS' && inputs.build-delivery == 'firebase' && steps.ios-guard.outputs.blocked != 'true' }}
+        continue-on-error: true
+        timeout-minutes: 15
+        shell: bash
+        env:
+          TOOLKIT_DIR:                     .toolkit
+          FIREBASE_APP_ID:                 ${{ vars.FIREBASE_APP_ID_IOS }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          FIREBASE_SERVICE_ACCOUNT_JSON:   ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          APP_STORE_CONNECT_KEY_ID:        ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID:     ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY:   ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: bash .toolkit/scripts/ios/sync_firebase_devices.sh
+
       # The player was built with the project's own PlayerSettings, which may
       # carry no team and automatic signing. Team, bundle ID and profile come
       # from the provisioning profile itself and are written into the app
@@ -1949,7 +1984,8 @@ jobs:
         if: ${{ inputs.sign-ios && inputs.platform == 'iOS' && steps.ios-guard.outputs.blocked != 'true' }}
         shell: bash
         env:
-          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          # The profile "Sync Firebase tester devices" regenerated, else the secret one.
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ env.IOS_SYNCED_PROFILE_BASE64 || secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
           PROJECT_DIR:   ${{ steps.ios-find-project.outputs.project-dir }}
           EXPORT_METHOD: ${{ inputs.ios-export-method }}
         run: |
@@ -1967,7 +2003,7 @@ jobs:
         with:
           ios-distribution-certificate-base64: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_BASE64 }}
           ios-distribution-certificate-password: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
-          ios-provisioning-profile-base64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          ios-provisioning-profile-base64: ${{ env.IOS_SYNCED_PROFILE_BASE64 || secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
           # Empty (a signed development build): the method the profile allows.
           export-method: ${{ inputs.ios-export-method || steps.ios-xcode-signing.outputs.export-method }}
           bundle-identifier: ${{ steps.ios-xcode-signing.outputs.bundle-identifier }}

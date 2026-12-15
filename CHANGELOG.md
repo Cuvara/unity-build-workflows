@@ -12,6 +12,15 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
 
 ### Added
 
+- **`ios-sync-firebase-devices` input (iOS on Firebase).** Before signing, the iOS build gets the
+  UDIDs of the app's Firebase App Distribution testers and registers the new ones on the Apple
+  Developer account. When `IOS_PROVISIONING_PROFILE_BASE64` lacks one, it regenerates that
+  profile (same name, type, app id and certificate) through the App Store Connect API and signs
+  with it, so testers' devices no longer have to be added by hand.
+  `scripts/ios/sync_firebase_devices.sh`, the `ios sync_firebase_devices` lane.
+  Needs ASC key role Admin and Firebase App Distribution Admin. Off by default; never fails the
+  build (on failure it signs with the secret profile).
+
 - **`crashlytics-symbols` input (Android).** After delivery, the build job uploads the
   `*.symbols.zip` Unity wrote next to the APK/AAB to Firebase Crashlytics
   (`scripts/android/upload_crashlytics_symbols.py`, `firebase crashlytics:symbols:upload`),

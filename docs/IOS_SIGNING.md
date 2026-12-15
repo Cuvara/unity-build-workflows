@@ -207,6 +207,39 @@ project, which needs a Mac and Xcode to install. Set
   testers get the same install link as for Android. Only devices registered in
   the profile can install it.
 
+## Firebase tester devices
+
+An ad-hoc (or development) build installs only on the devices its provisioning profile lists. With
+`ios-sync-firebase-devices: true` on `unity-pipeline.yml`, each iOS build delivered to Firebase
+(`build-delivery: firebase`) does it before signing, in **iOS — Sync Firebase tester devices**:
+
+1. It reads `IOS_PROVISIONING_PROFILE_BASE64` as the template: name, type, app id, team, certificate.
+   An app-store or enterprise profile lists no devices: the step does nothing.
+2. It gets the UDIDs of the app's Firebase App Distribution testers.
+3. When one of them is not in the template profile:
+   - It registers the devices on the Apple Developer account (registered ones are skipped).
+   - It regenerates the profile under **the same name**, with every registered device and the
+     certificate the template carries.
+4. The build signs with that profile, so every tester device known to Firebase installs it.
+
+| Needs | Why |
+|---|---|
+| `APP_STORE_CONNECT_KEY_ID` / `_ISSUER_ID` / `_PRIVATE_KEY`, role **Admin** | register devices, regenerate profiles |
+| `FIREBASE_SERVICE_ACCOUNT_JSON`, role **Firebase App Distribution Admin** | read the testers' UDIDs |
+| `FIREBASE_APP_ID_IOS` variable | the app whose testers count |
+| `IOS_PROVISIONING_PROFILE_BASE64` (still required) | the template, and the fallback |
+
+- **Timing.** A device a tester registers after a build installs from the next build. Firebase
+  tells the tester to wait for a new build.
+- **Apple's limit.** Apple allows 100 iPhones (and 100 of each other device type) per membership
+  year. A registered device counts even if it is removed later.
+- **Never fails the build.** If any part fails (a role, a wrong app id, Apple down), the step warns
+  and the build signs with the secret profile, as it did without the input. Devices that profile
+  lacks cannot install that build.
+- **The secret is not updated.** Each build regenerates the profile only when a device is missing,
+  and Apple's copy is already current. Updating the secret only saves the regeneration. The secret
+  must still be a profile of the same name.
+
 ## Manual Signing vs. Automatic Signing
 
 ### Manual Signing (Recommended for CI)

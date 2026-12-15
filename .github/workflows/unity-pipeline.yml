@@ -125,6 +125,17 @@ on:
         default: false
         type: boolean
 
+      ios-sync-firebase-devices:
+        description: |
+          iOS delivered to Firebase: before signing, register the Firebase testers' devices on the Apple
+          Developer account and regenerate IOS_PROVISIONING_PROFILE_BASE64's profile when it lacks one, so
+          the build installs on every tester device. Needs APP_STORE_CONNECT_* (role: Admin),
+          FIREBASE_SERVICE_ACCOUNT_JSON (role: Firebase App Distribution Admin) and FIREBASE_APP_ID_IOS.
+          Never fails the build. docs/IOS_SIGNING.md
+        required: false
+        default: false
+        type: boolean
+
       crashlytics-symbols:
         description: |
           Android: upload the native symbols Unity wrote next to the APK/AAB (*.symbols.zip, from the
@@ -1406,6 +1417,7 @@ jobs:
       # A dedicated server (LinuxServer) loads no content: it builds as before.
       embed-assets:        ${{ inputs.embed-assets && matrix.platform != 'LinuxServer' }}
       crashlytics-symbols: ${{ inputs.crashlytics-symbols && matrix.platform == 'Android' }}
+      ios-sync-firebase-devices: ${{ inputs.ios-sync-firebase-devices && matrix.platform == 'iOS' }}
       # Where the embedded Assets go for publishing (artifact, or staged on the storages: direct).
       content-publish:     ${{ inputs.content-publish }}
       content-transfer:    ${{ inputs.content-transfer }}
