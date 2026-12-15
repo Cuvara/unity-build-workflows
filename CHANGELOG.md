@@ -30,6 +30,11 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
 
 ### Fixed
 
+- **A build leg whose Unity build succeeded but whose job then failed is reported as a
+  failure.** `write_build_result.py` now reads `JOB_STATUS` (`job.status`) as well as the Unity
+  build step's outcome. An iOS job whose archive/export or signing failed was reported "success"
+  with an unsigned Xcode project, so Discord said "Build Success" with no app to install.
+
 - **Public storage reads name a user agent.** Cloudflare's Browser Integrity Check refused
   urllib's default `Python-urllib/x.y` (error 1010, HTTP 403) on an R2 custom domain, so
   the Assets baseline and the asset-schema check could not read R2 and relied on another

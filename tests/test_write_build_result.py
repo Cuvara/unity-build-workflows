@@ -101,3 +101,34 @@ def test_without_the_toolkit_a_blocked_leg_still_reports(tmp_path):
     assert outputs["result"] == "blocked"
     row = json.loads(bytes.fromhex(outputs["result-json"]).decode())
     assert row == {"platform": "iOS", "stage": "03", "result": "blocked"}
+
+
+def test_a_unity_success_followed_by_a_failed_step_is_a_failure(tmp_path):
+    # An iOS job whose Unity build succeeded but whose archive/export (or another non-optional step) failed
+    # was reported "success" with an unsigned Xcode project: Discord said Build Success with no app.
+    row, out = write(tmp_path, PLATFORM="iOS", OUTCOME_MACOS="success", JOB_STATUS="failure",
+                     ARTIFACT_NAME="Game_development_ios_xcodeproj", FIRST_ERROR="")
+    assert row["result"] == "failure" and out["result"] == "failure"
+    assert row["artifactName"] == ""
+    assert "later step failed" in row["firstError"]
+
+
+def test_a_unity_error_is_kept_when_a_later_step_also_failed(tmp_path):
+    row, _ = write(tmp_path, OUTCOME_MACOS="success", JOB_STATUS="failure", FIRST_ERROR="CS0001 boom")
+    assert row["result"] == "failure" and row["firstError"] == "CS0001 boom"
+
+
+def test_a_success_job_status_keeps_the_success(tmp_path):
+    row, _ = write(tmp_path, OUTCOME_MACOS="success", JOB_STATUS="success", ARTIFACT_NAME="a")
+    assert row["result"] == "success" and row["artifactName"] == "a"
+
+
+def test_set_job_outputs_passes_the_job_status():
+    job = next(j for j in yaml.safe_load(REUSABLE.read_text(encoding="utf-8"))["jobs"].values() if "steps" in j)
+    step = next(s for s in job["steps"] if s.get("id") == "set-outputs")
+    assert step["env"]["JOB_STATUS"] == "${{ job.status }}"
+
+
+def test_a_unity_failure_does_not_claim_unity_built(tmp_path):
+    row, _ = write(tmp_path, OUTCOME_MACOS="failure", JOB_STATUS="failure", FIRST_ERROR="")
+    assert row["result"] == "failure" and "later step" not in row["firstError"]

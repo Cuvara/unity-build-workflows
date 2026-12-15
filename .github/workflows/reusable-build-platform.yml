@@ -2250,6 +2250,9 @@ jobs:
           CONFIGURATION:               ${{ inputs.configuration }}
           ENVIRONMENT:                 ${{ inputs.environment }}
           BLOCKED:                     ${{ steps.ios-guard.outputs.blocked }}
+          # 'failure' when any step before this one failed (continue-on-error steps
+          # do not count): a Unity build followed by a failed IPA export is a failure.
+          JOB_STATUS:                  ${{ job.status }}
           OUTCOME_DOCKER:              ${{ steps.build-docker.outcome }}
           OUTCOME_ADDRESSABLES_DOCKER: ${{ steps.build-addressables-docker.outcome }}
           OUTCOME_DOCKER_WINDOWS:      ${{ steps.build-docker-windows.outcome }}

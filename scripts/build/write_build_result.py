@@ -16,6 +16,9 @@ Environment (all optional; empty means "not produced"):
   PLATFORM CONFIGURATION ENVIRONMENT BLOCKED
   OUTCOME_DOCKER OUTCOME_ADDRESSABLES_DOCKER OUTCOME_DOCKER_WINDOWS
   OUTCOME_WINDOWS OUTCOME_MACOS        step outcomes, in this priority order
+  JOB_STATUS                           job.status when the result is written: 'failure' when a step after
+                                       the Unity build failed (iOS archive/export, signing, an upload), so
+                                       the leg is not reported as a success with no app to install
   ARTIFACT_TYPE ARTIFACT_NAME ARTIFACT_SIZE_BYTES ARTIFACT_ID
   BUILD_DURATION UNITY_VERSION_USED
   ERROR_COUNT WARNING_COUNT FIRST_ERROR LOG_FOUND
@@ -44,6 +47,8 @@ def decide():
     if env("BLOCKED") == "true":
         return "blocked", ""
     outcome = next((env(k) for k in OUTCOME_KEYS if env(k) and env(k) != "skipped"), "")
+    if outcome == "success" and env("JOB_STATUS") == "failure":
+        return "failure", ""          # Unity built, a later step of the job failed
     if outcome == "success":
         return "success", env("ARTIFACT_NAME")
     if not outcome:
@@ -62,6 +67,9 @@ def build_result():
             env("GITHUB_SERVER_URL", "https://github.com"), env("GITHUB_REPOSITORY"),
             env("GITHUB_RUN_ID"), artifact_id)
     first_error = env("FIRST_ERROR").replace("\n", " ")[:160]
+    built = any(env(k) == "success" for k in OUTCOME_KEYS)
+    if result == "failure" and built and not first_error:
+        first_error = "Unity built, then a later step failed (iOS archive/export, signing or an upload): see the job log"
     # Field order and the all-strings form are what the report stage and
     # Discord read; keep them.
     return {
