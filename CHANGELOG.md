@@ -30,6 +30,12 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
 
 ### Fixed
 
+- **iOS builds with Apple's Unity plug-ins (`com.apple.unityplugin.*`) link again.** In a
+  batchmode build on a warm `Library/`, Apple.Core never filled its table of native
+  libraries (it does so only when the session imports something), embedded no framework,
+  and `xcodebuild archive` failed with undefined `_AppleCore_*` / `_NSNumber_*` / `_GK*`
+  symbols. `PlayerBuilder` now runs the plug-ins' batchmode initialization before
+  `BuildPlayer` for Apple targets (`ApplePluginsBatchmode`, reflection only).
 - **A build leg whose Unity build succeeded but whose job then failed is reported as a
   failure.** `write_build_result.py` now reads `JOB_STATUS` (`job.status`) as well as the Unity
   build step's outcome. An iOS job whose archive/export or signing failed was reported "success"

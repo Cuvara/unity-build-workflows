@@ -167,6 +167,19 @@ path, a menu build) it only sets `ENABLE_BITCODE=NO`, and leaves Info.plist
 and entitlements alone. With `BuildConfig/` (the `BuildCommand` path) it
 applies the configured usage strings, frameworks and entitlements as before.
 
+### Apple's Unity plug-ins (`com.apple.unityplugin.*`)
+
+Apple.Core keeps the plug-ins' native libraries (`AppleCoreNative.framework`,
+`GameKitWrapper.framework`, ...) in a table it fills in batchmode only when the
+session imports something. A CI build on a warm `Library/` imports nothing, so
+the plug-ins embed no framework and Xcode fails to link `UnityFramework`
+(undefined `_AppleCore_*`, `_NSNumber_*`, `_GK*`; `xcodebuild archive` exit 65).
+For iOS, tvOS, macOS and visionOS, `PlayerBuilder` runs Apple.Core's own
+batchmode initialization right before `BuildPlayer` when that table is empty
+(`ApplePluginsBatchmode`, reflection only: a project without the plug-ins is
+untouched). Its log line: `[PlayerBuilder] Apple plug-ins: initialized for
+batchmode, N package(s) tracked.`
+
 ---
 
 ## 5. What stays in the project
@@ -223,4 +236,5 @@ it: the pipeline then installs nothing and uses the project's copy.
 | `Build profile needs the toolkit's PlayerBuilder` | a profile was chosen and the project still has its own `PlayerBuilder`, or `UNITY_BUILD_METHOD` is set | delete the project script (§6) / unset the variable, or choose `ProjectSettings` |
 | `Build profile 'X' not found` | no `X.asset` in `Assets/Settings/Build Profiles/` on the built branch | fix the name (the error lists the project's profiles) |
 | `Build profile … builds iOS, but this job builds Android` | the profile belongs to another platform | pick a profile of the leg's platform |
+| iOS archive: `Undefined symbols … _AppleCore_*` / `_GK*`, Unity log `Cannot locate a Release or Debug Apple.Core native library` | Apple's plug-ins were not initialized in the batchmode build (warm `Library/`) | toolkit ≥ 9.4.1 initializes them (§4); with a project builder, call `ApplePluginsBatchmode.EnsureInitialized(target)` before `BuildPlayer` |
 | `This project does not use Addressables` | `build-addressables` on, Addressables not installed | turn off `ADDRESSABLES_ENABLED` / the dispatch checkbox |
