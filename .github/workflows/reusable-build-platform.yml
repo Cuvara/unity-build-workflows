@@ -190,8 +190,10 @@ on:
       ios-sync-firebase-devices:
         description: |
           iOS delivered to Firebase (build-delivery firebase, sign-ios): before signing, register the
-          Firebase testers' devices on the Apple Developer account and, when IOS_PROVISIONING_PROFILE_BASE64
-          lacks one, regenerate that profile (same name, type, app id, certificate) and sign with it.
+          Firebase testers' devices on the Apple Developer account and sign with a profile that lists them:
+          an ad-hoc/development IOS_PROVISIONING_PROFILE_BASE64 is regenerated when it lacks one; for an
+          app-store one, the ad-hoc profile "<name> AdHoc" (same app id, certificate) is created and kept
+          up to date, and the build exports ad-hoc.
           Needs APP_STORE_CONNECT_* (role: Admin), FIREBASE_SERVICE_ACCOUNT_JSON (role: Firebase App
           Distribution Admin) and FIREBASE_APP_ID_IOS. Never fails the build: on failure it signs with
           the secret profile. docs/IOS_SIGNING.md
@@ -1987,7 +1989,8 @@ jobs:
           # The profile "Sync Firebase tester devices" regenerated, else the secret one.
           IOS_PROVISIONING_PROFILE_BASE64: ${{ env.IOS_SYNCED_PROFILE_BASE64 || secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
           PROJECT_DIR:   ${{ steps.ios-find-project.outputs.project-dir }}
-          EXPORT_METHOD: ${{ inputs.ios-export-method }}
+          # ad-hoc when "Sync Firebase tester devices" turned an app-store secret into an ad-hoc profile.
+          EXPORT_METHOD: ${{ env.IOS_SYNCED_EXPORT_METHOD || inputs.ios-export-method }}
         run: |
           set -Eeuo pipefail
           python3 .toolkit/scripts/ios/configure_xcode_signing.py \
@@ -2005,7 +2008,7 @@ jobs:
           ios-distribution-certificate-password: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
           ios-provisioning-profile-base64: ${{ env.IOS_SYNCED_PROFILE_BASE64 || secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
           # Empty (a signed development build): the method the profile allows.
-          export-method: ${{ inputs.ios-export-method || steps.ios-xcode-signing.outputs.export-method }}
+          export-method: ${{ env.IOS_SYNCED_EXPORT_METHOD || inputs.ios-export-method || steps.ios-xcode-signing.outputs.export-method }}
           bundle-identifier: ${{ steps.ios-xcode-signing.outputs.bundle-identifier }}
           development-team: ${{ steps.ios-xcode-signing.outputs.development-team }}
 

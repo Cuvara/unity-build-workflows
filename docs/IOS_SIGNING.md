@@ -214,12 +214,16 @@ An ad-hoc (or development) build installs only on the devices its provisioning p
 (`build-delivery: firebase`) does it before signing, in **iOS — Sync Firebase tester devices**:
 
 1. It reads `IOS_PROVISIONING_PROFILE_BASE64` as the template: name, type, app id, team, certificate.
-   An app-store or enterprise profile lists no devices: the step does nothing.
-2. It gets the UDIDs of the app's Firebase App Distribution testers.
-3. When one of them is not in the template profile:
-   - It registers the devices on the Apple Developer account (registered ones are skipped).
-   - It regenerates the profile under **the same name**, with every registered device and the
-     certificate the template carries.
+2. It gets the UDIDs of the app's Firebase App Distribution testers, and registers the new ones on
+   the Apple Developer account (registered ones are skipped).
+3. It picks the profile to sign with:
+   - **Ad-hoc or development secret profile**: that profile. When it lacks a tester device, it is
+     regenerated under **the same name**, with every registered device.
+   - **App Store secret profile** (it installs on no device): the ad-hoc profile **`<name> AdHoc`**
+     with the same app id and certificate. It is created on the first build and regenerated when it
+     lacks a tester device. The build then exports **ad-hoc**. So `development` can keep the App
+     Store profile `staging`/`production` use, and nobody makes an ad-hoc profile by hand.
+   - **Enterprise**: installs on any device, nothing to do.
 4. The build signs with that profile, so every tester device known to Firebase installs it.
 
 | Needs | Why |
@@ -235,10 +239,11 @@ An ad-hoc (or development) build installs only on the devices its provisioning p
   year. A registered device counts even if it is removed later.
 - **Never fails the build.** If any part fails (a role, a wrong app id, Apple down), the step warns
   and the build signs with the secret profile, as it did without the input. Devices that profile
-  lacks cannot install that build.
-- **The secret is not updated.** Each build regenerates the profile only when a device is missing,
-  and Apple's copy is already current. Updating the secret only saves the regeneration. The secret
-  must still be a profile of the same name.
+  lacks cannot install that build; with an App Store secret profile, no device can.
+- **Apple needs at least one registered device** to create an ad-hoc profile: the first build
+  after a tester registers a device in Firebase creates it.
+- **The secret is not updated.** Apple keeps the current profile; a build regenerates it only when
+  a device is missing. With an ad-hoc secret, updating it only saves that regeneration.
 
 ## Manual Signing vs. Automatic Signing
 

@@ -118,6 +118,11 @@ def test_both_signing_steps_take_the_synced_profile_else_the_secret():
     fallback = "${{ env.IOS_SYNCED_PROFILE_BASE64 || secrets.IOS_PROVISIONING_PROFILE_BASE64 }}"
     assert by_name["iOS — Configure Xcode signing"]["env"]["IOS_PROVISIONING_PROFILE_BASE64"] == fallback
     assert by_name["iOS — Setup signing"]["with"]["ios-provisioning-profile-base64"] == fallback
+    # The export method follows the synced profile (ad-hoc for an app-store secret).
+    assert by_name["iOS — Configure Xcode signing"]["env"]["EXPORT_METHOD"].startswith(
+        "${{ env.IOS_SYNCED_EXPORT_METHOD ||")
+    assert by_name["iOS — Setup signing"]["with"]["export-method"].startswith(
+        "${{ env.IOS_SYNCED_EXPORT_METHOD ||")
 
 
 def test_fastfile_lane():
@@ -129,7 +134,9 @@ def test_fastfile_lane():
                  "provisioning_name:", "ignore_profiles_with_different_name: true"):
         assert call in lane, call
     # Nothing to register: no ASC call at all.
-    assert lane.index("if missing.empty?") < lane.index("configure_asc_api_key")
+    assert lane.index("if from_template && missing.empty?") < lane.index("configure_asc_api_key")
+    # Another profile than the template (app-store secret): downloaded, regenerated only when a device is missing.
+    assert "fetch.call(false)" in lane and "path = fetch.call(true) unless missing.empty?" in lane
 
 
 # ── the script, with stubbed security / bundle ──────────────────────────────
@@ -140,6 +147,7 @@ needs_posix = pytest.mark.skipif(os.name == "nt" or not shutil.which("bash"),
 STUB_BUNDLE = r"""#!/usr/bin/env bash
 set -euo pipefail
 [[ "$1" == "exec" ]] || exit 0
+printf '%s\n' "$@" > "${STUB_ARGS}"
 [[ "${STUB_FASTLANE:-ok}" == "fail" ]] && { echo "fastlane boom" >&2; exit 1; }
 for a in "$@"; do
   case "$a" in result:*) RES="${a#result:}";; output_dir:*) OUT="${a#output_dir:}";; esac
@@ -175,7 +183,7 @@ def _run(tmp_path, profile, mode="ok", env_over=None):
         "FIREBASE_APP_ID": "1:1:ios:1", "FIREBASE_SERVICE_ACCOUNT_JSON": "{}",
         "APP_STORE_CONNECT_KEY_ID": "K", "APP_STORE_CONNECT_PRIVATE_KEY": "P",
         "GITHUB_OUTPUT": str(out), "GITHUB_ENV": str(genv), "GITHUB_STEP_SUMMARY": str(summ),
-        "PYTHON": sys.executable,
+        "PYTHON": sys.executable, "STUB_ARGS": str(tmp_path / "args"),
     }
     env.update(env_over or {})
     r = subprocess.run(["bash", str(SCRIPT)], capture_output=True, text=True, env=env, timeout=60)
@@ -202,11 +210,22 @@ def test_nothing_missing_keeps_the_secret_profile(tmp_path):
 
 
 @needs_posix
-def test_app_store_profile_is_skipped_without_fastlane(tmp_path):
-    r, out, genv = _run(tmp_path, _profile(ProvisionedDevices=None), mode="fail")
+def test_enterprise_profile_is_skipped_without_fastlane(tmp_path):
+    r, out, genv = _run(tmp_path, _profile(ProvisionedDevices=None, ProvisionsAllDevices=True), mode="fail")
     assert r.returncode == 0, r.stderr
     assert "nothing to register" in r.stdout
     assert "IOS_SYNCED_PROFILE_BASE64" not in genv
+
+
+@needs_posix
+def test_app_store_profile_signs_with_an_ad_hoc_profile_of_its_own(tmp_path):
+    # An App Store profile installs on no device: the build signs and exports ad-hoc.
+    r, out, genv = _run(tmp_path, _profile(Name="Game", ProvisionedDevices=None), mode="regen")
+    assert r.returncode == 0, r.stderr
+    args = (tmp_path / "args").read_text().splitlines()
+    assert "target_type:ad-hoc" in args and "target_name:Game AdHoc" in args
+    assert "IOS_SYNCED_PROFILE_BASE64<<" in genv
+    assert "IOS_SYNCED_EXPORT_METHOD=ad-hoc" in genv
 
 
 @needs_posix

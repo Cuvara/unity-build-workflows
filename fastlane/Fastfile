@@ -402,16 +402,23 @@ platform :ios do
     write_firebase_release_info(release, options[:release_info])
   end
 
-  desc "Register the Firebase testers' devices and regenerate the ad-hoc/development profile that lacks them"
-  # scripts/ios/sync_firebase_devices.sh runs it before the build signs, with the summary of the
-  # secret profile (scripts/ios/profile_info.py) as the template: same name, type, app id and
-  # certificate. Writes {firebase_devices, missing_devices, regenerated, profile_path} to result.
+  desc "Register the Firebase testers' devices; regenerate (or create) the ad-hoc/development profile that lacks them"
+  # scripts/ios/sync_firebase_devices.sh runs it before the build signs. profile_info is the summary
+  # of the secret profile (scripts/ios/profile_info.py): app id, team and certificate come from it.
+  # target_type / target_name: the profile to sign with. When it is the template itself (an ad-hoc or
+  # development secret), it is regenerated only when a tester device is missing. When it is another
+  # one (an app-store secret: "<name> AdHoc"), it is created on first use, then downloaded, and
+  # regenerated when a device is missing. Writes {firebase_devices, missing_devices, regenerated,
+  # created, profile_path} to result; regenerated = sign with profile_path.
   lane :sync_firebase_devices do |options|
     require "json"
     require "digest"
     require "base64"
 
     info = JSON.parse(File.read(options[:profile_info]))
+    target_type = (options[:target_type] || info["type"]).to_s
+    target_name = (options[:target_name] || info["name"]).to_s
+    from_template = target_name == info["name"] && target_type == info["type"]
     out_dir = options[:output_dir]
     result_path = options[:result]
     udids_file = File.join(out_dir, "firebase-udids.txt")
@@ -425,20 +432,23 @@ platform :ios do
     # no tester has registered a device.
     rows = File.exist?(udids_file) ? File.readlines(udids_file).drop(1) : []
     udids = rows.map { |line| line.split("\t").first.to_s.strip }.reject(&:empty?).uniq
-    in_profile = info["devices"].map(&:downcase)
-    missing = udids.reject { |udid| in_profile.include?(udid.downcase) }
-    UI.message("Firebase testers: #{udids.size} device(s); #{missing.size} not in '#{info['name']}'")
+    missing_from = lambda do |devices|
+      have = devices.map { |d| d.to_s.downcase }
+      udids.reject { |udid| have.include?(udid.downcase) }
+    end
+    missing = from_template ? missing_from.call(info["devices"]) : udids
+    UI.message("Firebase testers: #{udids.size} device(s); signing profile '#{target_name}' (#{target_type})")
 
     result = { "firebase_devices" => udids.size, "missing_devices" => missing.size,
-               "regenerated" => false, "profile_path" => "" }
-    if missing.empty?
+               "regenerated" => false, "created" => false, "profile_path" => "" }
+    if from_template && missing.empty?
       File.write(result_path, JSON.generate(result))
       next
     end
 
     configure_asc_api_key
     # Devices already on the account are skipped; a new one counts against Apple's yearly limit.
-    register_devices(devices_file: udids_file, platform: "ios")
+    register_devices(devices_file: udids_file, platform: "ios") unless udids.empty?
 
     # The profile must sign with the certificate the build's keychain gets
     # (IOS_DISTRIBUTION_CERTIFICATE_BASE64): the one the template profile carries.
@@ -449,21 +459,36 @@ platform :ios do
     end
     UI.user_error!("No certificate on the account matches the one in '#{info['name']}'") unless cert
 
-    path = get_provisioning_profile(
-      adhoc:                              info["type"] == "ad-hoc",
-      development:                        info["type"] == "development",
-      app_identifier:                     info["bundle_id"],
-      team_id:                            info["team_id"],
-      provisioning_name:                  info["name"],
-      ignore_profiles_with_different_name: true,
-      cert_id:                            cert.id,
-      force:                              true,
-      skip_certificate_verification:      true,
-      skip_install:                       true,
-      platform:                           "ios",
-      output_path:                        out_dir,
-      filename:                           "synced.mobileprovision",
-    )
+    fetch = lambda do |force|
+      get_provisioning_profile(
+        adhoc:                               target_type == "ad-hoc",
+        development:                         target_type == "development",
+        app_identifier:                      info["bundle_id"],
+        team_id:                             info["team_id"],
+        provisioning_name:                   target_name,
+        ignore_profiles_with_different_name: true,
+        cert_id:                             cert.id,
+        force:                               force,
+        skip_certificate_verification:       true,
+        skip_install:                        true,
+        platform:                            "ios",
+        output_path:                         out_dir,
+        filename:                            "synced.mobileprovision",
+      )
+    end
+
+    if from_template
+      path = fetch.call(true)
+    else
+      # Created by sigh when no profile of that name exists; downloaded as it is otherwise.
+      existed = Spaceship::ConnectAPI::Profile.all.any? { |pr| pr.name == target_name }
+      path = fetch.call(false)
+      devices = FastlaneCore::ProvisioningProfile.parse(path)["ProvisionedDevices"] || []
+      missing = missing_from.call(devices)
+      path = fetch.call(true) unless missing.empty?
+      result["created"] = !existed
+      result["missing_devices"] = missing.size
+    end
     result["regenerated"] = true
     result["profile_path"] = path
     File.write(result_path, JSON.generate(result))

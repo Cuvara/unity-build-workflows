@@ -128,8 +128,9 @@ on:
       ios-sync-firebase-devices:
         description: |
           iOS delivered to Firebase: before signing, register the Firebase testers' devices on the Apple
-          Developer account and regenerate IOS_PROVISIONING_PROFILE_BASE64's profile when it lacks one, so
-          the build installs on every tester device. Needs APP_STORE_CONNECT_* (role: Admin),
+          Developer account and sign with a profile that lists them (an ad-hoc secret profile is
+          regenerated; for an app-store one, an ad-hoc "<name> AdHoc" is created and the build exports
+          ad-hoc), so the build installs on every tester device. Needs APP_STORE_CONNECT_* (role: Admin),
           FIREBASE_SERVICE_ACCOUNT_JSON (role: Firebase App Distribution Admin) and FIREBASE_APP_ID_IOS.
           Never fails the build. docs/IOS_SIGNING.md
         required: false

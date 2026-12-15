@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# Register the devices of the Firebase App Distribution testers on the Apple Developer account and,
-# when the provisioning profile lacks one of them, regenerate the profile (same name, type, app id
-# and certificate) through the App Store Connect API. The build then signs with it, so every tester
-# device Firebase knows installs this build. docs/IOS_SIGNING.md "Firebase tester devices".
+# Register the devices of the Firebase App Distribution testers on the Apple Developer account and
+# sign with a profile that lists them, through the App Store Connect API, so every tester device
+# Firebase knows installs this build. docs/IOS_SIGNING.md "Firebase tester devices".
+#   ad-hoc / development secret profile: regenerated (same name) when it lacks a tester device.
+#   app-store secret profile (it installs on no device): an ad-hoc profile "<name> AdHoc" with the
+#   same app id and certificate is created on first use and kept up to date; the build exports
+#   ad-hoc. Nobody makes or uploads a profile by hand.
 #
 # Env (secrets come through env only):
 #   IOS_PROVISIONING_PROFILE_BASE64   the template profile (and the fallback when this fails)
@@ -11,8 +14,9 @@
 #   APP_STORE_CONNECT_KEY_ID / _ISSUER_ID / _PRIVATE_KEY   role: Admin (devices, profiles)
 #   TOOLKIT_DIR                       the toolkit checkout (Gemfile, fastlane/), default .toolkit
 #
-# Writes IOS_SYNCED_PROFILE_BASE64 to GITHUB_ENV when it regenerated the profile, and outputs
-# firebase-devices, missing-devices, regenerated. Exit 0 = done or nothing to do; non-zero = failed
+# Writes IOS_SYNCED_PROFILE_BASE64 and IOS_SYNCED_EXPORT_METHOD to GITHUB_ENV when the build must
+# sign with another profile than the secret, and outputs firebase-devices, missing-devices,
+# regenerated, created. Exit 0 = done or nothing to do; non-zero = failed
 # (the step is continue-on-error: the build then signs with the secret profile).
 set -Eeuo pipefail
 
@@ -47,10 +51,18 @@ TYPE="$(field type)"
 NAME="$(field name)"
 echo "[sync_firebase_devices] Template profile: '${NAME}' (${TYPE}, $(field bundle_id), $(field devices) device(s))"
 
+TARGET_TYPE="${TYPE}"
+TARGET_NAME="${NAME}"
 case "${TYPE}" in
   ad-hoc|development) ;;
+  app-store)
+    # An App Store profile installs on no device: Firebase testers need an ad-hoc build.
+    TARGET_TYPE="ad-hoc"
+    TARGET_NAME="${NAME} AdHoc"
+    echo "[sync_firebase_devices] The secret profile is app-store: the build signs ad-hoc with '${TARGET_NAME}'."
+    ;;
   *)
-    echo "::notice title=iOS devices not synced::The profile is ${TYPE}: it lists no devices, there is nothing to register."
+    echo "::notice title=iOS devices not synced::The profile is ${TYPE}: it installs on any device, there is nothing to register."
     echo "regenerated=false" >> "${GITHUB_OUTPUT:-/dev/null}"
     exit 0
     ;;
@@ -69,6 +81,8 @@ command -v bundle >/dev/null 2>&1 || fail "Ruby with Bundler is not installed on
     profile_info:"${WORK}/info.json" \
     app_id:"${FIREBASE_APP_ID}" \
     service_account_path:"${WORK}/firebase.json" \
+    target_type:"${TARGET_TYPE}" \
+    target_name:"${TARGET_NAME}" \
     output_dir:"${WORK}" \
     result:"${WORK}/result.json"
 ) || fail "fastlane sync_firebase_devices failed (see its output above). Check the ASC key role (Admin), the Firebase service account role (Firebase App Distribution Admin) and FIREBASE_APP_ID_IOS."
@@ -78,12 +92,14 @@ res() { "${PY}" -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.
 FIREBASE_DEVICES="$(res firebase_devices)"
 MISSING="$(res missing_devices)"
 REGENERATED="$(res regenerated)"
+CREATED="$(res created)"
 PROFILE_PATH="$(res profile_path)"
 
 {
   echo "firebase-devices=${FIREBASE_DEVICES}"
   echo "missing-devices=${MISSING}"
   echo "regenerated=${REGENERATED}"
+  echo "created=${CREATED}"
 } >> "${GITHUB_OUTPUT:-/dev/null}"
 
 if [[ "${REGENERATED}" == "True" || "${REGENERATED}" == "true" ]]; then
@@ -95,9 +111,16 @@ if [[ "${REGENERATED}" == "True" || "${REGENERATED}" == "true" ]]; then
       echo "IOS_SYNCED_PROFILE_BASE64<<__IOS_SYNCED_PROFILE__"
       echo "${B64}"
       echo "__IOS_SYNCED_PROFILE__"
+      echo "IOS_SYNCED_EXPORT_METHOD=${TARGET_TYPE}"
     } >> "${GITHUB_ENV}"
   fi
-  LINE="registered ${MISSING} new device(s) from Firebase and regenerated '${NAME}'; this build installs on them."
+  if [[ "${CREATED}" == "True" || "${CREATED}" == "true" ]]; then
+    LINE="created the ${TARGET_TYPE} profile '${TARGET_NAME}' with the ${FIREBASE_DEVICES} Firebase tester device(s); this build installs on them."
+  elif [[ "${TARGET_NAME}" != "${NAME}" ]]; then
+    LINE="signing with the ${TARGET_TYPE} profile '${TARGET_NAME}' (${MISSING} device(s) added); every Firebase tester device installs this build."
+  else
+    LINE="registered ${MISSING} new device(s) from Firebase and regenerated '${NAME}'; this build installs on them."
+  fi
 else
   LINE="all ${FIREBASE_DEVICES} Firebase tester device(s) are already in '${NAME}'."
 fi

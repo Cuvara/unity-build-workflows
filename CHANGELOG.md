@@ -12,6 +12,12 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
 
 ### Added
 
+- **`ios-sync-firebase-devices` with an App Store profile.** A build whose
+  `IOS_PROVISIONING_PROFILE_BASE64` is an App Store profile (installable on no device) now creates
+  the ad-hoc profile `<name> AdHoc` with the same app id and certificate, keeps it up to date with
+  the Firebase testers' devices, and exports ad-hoc. Before, the step skipped, and the IPA it sent
+  to Firebase installed nowhere. Nobody makes an ad-hoc profile by hand.
+
 - **`ios-sync-firebase-devices` input (iOS on Firebase).** Before signing, the iOS build gets the
   UDIDs of the app's Firebase App Distribution testers and registers the new ones on the Apple
   Developer account. When `IOS_PROVISIONING_PROFILE_BASE64` lacks one, it regenerates that
