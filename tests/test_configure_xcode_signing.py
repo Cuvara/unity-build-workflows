@@ -178,9 +178,11 @@ def test_development_build_exports_with_the_profile_method():
     # A signed development build passes no export method; the profile decides
     # (ad-hoc / development), so an Ad Hoc profile is not rejected as "not
     # app-store".
+    # ios-sync-firebase-devices may sign with a synced profile (ad-hoc from an app-store secret):
+    # its method comes first (docs/IOS_SIGNING.md "Firebase tester devices").
     with_ = _step("iOS — Setup signing")["with"]
     assert with_["export-method"] == (
-        "${{ inputs.ios-export-method || steps.ios-xcode-signing.outputs.export-method }}")
+        "${{ env.IOS_SYNCED_EXPORT_METHOD || inputs.ios-export-method || steps.ios-xcode-signing.outputs.export-method }}")
     pipeline = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "unity-pipeline.yml")
                               .read_text(encoding="utf-8"))
     assert pipeline["jobs"]["build"]["with"]["ios-export-method"] == (
