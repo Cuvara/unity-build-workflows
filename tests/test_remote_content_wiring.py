@@ -708,3 +708,16 @@ def test_publish_direct_fetches_publishes_cleans_and_reports_missing(publish_wf)
     assert "!cancelled()" in missing["if"] and "exit 1" in missing["run"]
     cleanup = publish_wf["jobs"]["cleanup-artifacts"]
     assert "inputs.delete-artifacts" in cleanup["if"] and "needs.publish.result == 'success'" in cleanup["if"]
+
+
+
+def test_player_rows_build_embedded_assets_under_the_callers_release_id(pipeline_wf):
+    # CartRougelike run #134: the iOS row made its own a-... id, staged under it, and publish-content
+    # (transfer: direct) looked for the caller's id: "No staged content for iOS".
+    rows = [job for job in pipeline_wf["jobs"].values()
+            if job.get("uses") == "./.github/workflows/reusable-build-platform.yml"
+            and "embed-assets" in (job.get("with") or {})]
+    assert len(rows) == 1
+    rid = rows[0]["with"]["content-release-id"]
+    assert "inputs.content-release-id" in rid and "inputs.embed-assets" in rid
+    assert "inputs.remote-content != 'data'" in rid, "a d-... data id is not an Assets id"

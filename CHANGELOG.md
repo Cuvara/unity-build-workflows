@@ -30,6 +30,11 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
 
 ### Fixed
 
+- **Player rows build embedded Assets under the caller's `content-release-id`.** The pipeline
+  passed it only to the Addressables job, so each player made its own id. With
+  `content-transfer: direct`, `publish-content.yml` then found nothing staged under the
+  caller's id ("No staged content for iOS"). A data id (`remote-content: data`) is not passed.
+
 - **iOS builds with Apple's Unity plug-ins (`com.apple.unityplugin.*`) link again.** In a
   batchmode build on a warm `Library/`, Apple.Core never filled its table of native
   libraries (it does so only when the session imports something), embedded no framework,

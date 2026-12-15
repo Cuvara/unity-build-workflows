@@ -1410,6 +1410,9 @@ jobs:
       content-publish:     ${{ inputs.content-publish }}
       content-transfer:    ${{ inputs.content-transfer }}
       content-storages:    ${{ inputs.content-storages }}
+      # One Assets release id for every player of the run (empty = each job makes its own):
+      # with content-transfer direct, publish-content.yml finds the staged content by it.
+      content-release-id:  ${{ inputs.embed-assets && inputs.remote-content != 'data' && inputs.content-release-id || '' }}
       content-targets:     ${{ inputs.content-targets }}
       android-export-type: ${{ needs.resolve-config.outputs.android-export-type }}
       toolkit-ref:         ${{ needs.resolve-config.outputs.toolkit-ref }}
