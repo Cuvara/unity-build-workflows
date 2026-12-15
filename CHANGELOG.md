@@ -30,6 +30,11 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
 
 ### Fixed
 
+- **A signed iOS leg reports its IPA.** The build result (Discord, final report) took the type,
+  name and size of the unsigned Xcode project Unity wrote, so a 332 MB signed IPA delivered to
+  Firebase was posted as "3416 MB · Xcode project (unsigned)". Once the IPA manifest is
+  written, the result says IPA, with the IPA's name and size.
+
 - **Player rows build embedded Assets under the caller's `content-release-id`.** The pipeline
   passed it only to the Addressables job, so each player made its own id. With
   `content-transfer: direct`, `publish-content.yml` then found nothing staged under the

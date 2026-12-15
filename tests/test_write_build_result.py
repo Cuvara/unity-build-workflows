@@ -132,3 +132,16 @@ def test_set_job_outputs_passes_the_job_status():
 def test_a_unity_failure_does_not_claim_unity_built(tmp_path):
     row, _ = write(tmp_path, OUTCOME_MACOS="failure", JOB_STATUS="failure", FIRST_ERROR="")
     assert row["result"] == "failure" and "later step" not in row["firstError"]
+
+
+
+def test_a_signed_ios_leg_reports_the_ipa_not_the_xcode_project():
+    # Run #134: a 332 MB signed IPA reached Firebase, and Discord said "3416 MB, Xcode project (unsigned)".
+    text = REUSABLE.read_text(encoding="utf-8")
+    job = next(j for j in yaml.safe_load(text)["jobs"].values() if "steps" in j)
+    env = next(s for s in job["steps"] if s.get("id") == "set-outputs")["env"]
+    assert "steps.ios-ipa-manifest.outcome == 'success' && 'IPA'" in env["ARTIFACT_TYPE"]
+    assert env["ARTIFACT_SIZE_BYTES"].startswith("${{ steps.ios-ipa-manifest.outputs.size-bytes ||")
+    assert "inputs.ipa-artifact-name" in env["ARTIFACT_NAME"]
+    ipa = next(s for s in job["steps"] if s.get("id") == "ios-ipa-manifest")
+    assert "size-bytes=" in ipa["run"]

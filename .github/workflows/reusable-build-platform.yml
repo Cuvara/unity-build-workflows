@@ -2012,6 +2012,10 @@ jobs:
             --runner          "${RUNNER_OS:-macOS}/${RUNNER_ARCH:-unknown}" \
             > /dev/null
           echo "dir=${MANIFEST_DIR}" >> "${GITHUB_OUTPUT}"
+          # The signed IPA is what the leg ships: its size, not the Xcode project's, goes to the report.
+          SIZE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("artifactSizeBytes") or "")' \
+            "${MANIFEST_DIR}/artifact-manifest.json" 2>/dev/null || true)"
+          echo "size-bytes=${SIZE}" >> "${GITHUB_OUTPUT}"
 
       - name: iOS — Upload IPA artifact manifest
         if: ${{ inputs.sign-ios && inputs.platform == 'iOS' && steps.ios-guard.outputs.blocked != 'true' }}
@@ -2258,9 +2262,11 @@ jobs:
           OUTCOME_DOCKER_WINDOWS:      ${{ steps.build-docker-windows.outcome }}
           OUTCOME_WINDOWS:             ${{ steps.build-windows.outcome }}
           OUTCOME_MACOS:               ${{ steps.build-macos.outcome }}
-          ARTIFACT_TYPE:               ${{ steps.artifact-type.outputs.artifact-type }}
-          ARTIFACT_NAME:               ${{ steps.artifact-type.outputs.artifact-name }}
-          ARTIFACT_SIZE_BYTES:         ${{ steps.manifest.outputs.artifact-size-bytes }}
+          # iOS signed and exported: the leg ships the IPA, not the unsigned Xcode project
+          # Unity wrote (3.4 GB "Xcode project (unsigned)" on Discord for a 332 MB signed IPA).
+          ARTIFACT_TYPE:               ${{ steps.ios-ipa-manifest.outcome == 'success' && 'IPA' || steps.artifact-type.outputs.artifact-type }}
+          ARTIFACT_NAME:               ${{ steps.ios-ipa-manifest.outcome == 'success' && inputs.ipa-artifact-name || steps.artifact-type.outputs.artifact-name }}
+          ARTIFACT_SIZE_BYTES:         ${{ steps.ios-ipa-manifest.outputs.size-bytes || steps.manifest.outputs.artifact-size-bytes }}
           ARTIFACT_ID:                 ${{ steps.upload.outputs.artifact-id }}
           UNITY_VERSION_USED:          ${{ steps.unity-preflight.outputs.unity_version || inputs.unity-version }}
           ERROR_COUNT:                 ${{ steps.unity-log.outputs.error-count }}
