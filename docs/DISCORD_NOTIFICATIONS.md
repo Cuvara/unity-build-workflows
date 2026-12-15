@@ -107,23 +107,33 @@ invalid file, an unknown environment or platform key, or a value that is not a
 thread ID is reported as an `::error::` annotation on the run and that entry is
 ignored — a notification setting never fails a build.
 
-**Repository variables override the file** without a commit — useful for a
+**Environment or repository variables override the file** without a commit — useful for a
 temporary redirect:
 
 | Variable | Scope |
 |---|---|
 | `DISCORD_THREAD_ID_<ENV>_<PLATFORM>` | One platform in one environment, e.g. `DISCORD_THREAD_ID_DEVELOPMENT_ANDROID` |
-| `DISCORD_THREAD_ID_<PLATFORM>` | One platform in every environment, e.g. `DISCORD_THREAD_ID_IOS` |
+| `DISCORD_THREAD_ID_<PLATFORM>` | One platform in the selected GitHub Environment, falling back to a repository value, e.g. `DISCORD_THREAD_ID_IOS` |
 | `DISCORD_THREAD_ID_<ENV>` | Default thread for one environment |
 | `DISCORD_THREAD_ID` | Default thread for everything (the original variable) |
 
 `<PLATFORM>` is `ANDROID`, `IOS`, `WEBGL`, `LINUX64`, `LINUXSERVER` or
 `WINDOWS64`; `<ENV>` is `DEVELOPMENT`, `STAGING` or `PRODUCTION`.
 
+Set `DISCORD_THREAD_ID_ANDROID` and `DISCORD_THREAD_ID_IOS` under **Settings >
+Environments > development / staging / production > Environment variables**.
+Each environment can route to different threads using the same two names.
+`resolve-config` already declares the selected environment and resolves these
+values before passing the routes to `notify-discord`; the notification job
+does not need another environment declaration or approval. Pull requests have
+no environment and read repository values only. Existing names such as
+`DISCORD_THREAD_ID_DEVELOPMENT_ANDROID` remain fallbacks when the generic name
+is unset. If both names are set, the generic platform name now wins.
+
 Lookup for one platform, first set wins:
 
-1. `DISCORD_THREAD_ID_<ENV>_<PLATFORM>`
-2. `DISCORD_THREAD_ID_<PLATFORM>`
+1. `DISCORD_THREAD_ID_<PLATFORM>` (environment value, then repository)
+2. `DISCORD_THREAD_ID_<ENV>_<PLATFORM>` (legacy fallback)
 3. file `threads.<env>.<Platform>`
 4. file `threads."*".<Platform>`
 5. the default thread: `DISCORD_THREAD_ID_<ENV>`, `DISCORD_THREAD_ID`,
@@ -154,6 +164,7 @@ by the `platform-thread-ids` input of `discord-upload-build`.
 | Workflow | Job | Condition | Platform(s) |
 |---|---|---|---|
 | `unity-pipeline.yml` | `notify-discord` | `if: always()` — fires on success, failure, and cancelled | Every platform of the run, each to its own thread |
+| `publish-content.yml` | `notify` | `if: always()`; one message per content release (Assets / Data) in the webhook's **own channel**, never a thread (a `thread_id` in the URL is dropped). The caller passes `DISCORD_WEBHOOK_URL`, `build-result`, `content`, `platforms` and runs the workflow with `if: always()` (see `templates/consumer-12-content-release.yml`); the content builds themselves get no webhook, so they post nothing | Content / Release |
 | `pipeline-*-release.yml` | `report` | `if: always()`; posts to the `production` thread of its platform from `.github/discord.json` (same lookup and variable overrides as builds). The caller passes `DISCORD_WEBHOOK_URL` | Store releases (Release / Android, iOS, WebGL, Windows, Linux) |
 
 The `unity-build.yml` workflows that notified on their own were removed in 7.0.0 ([MIGRATION_V7.md](MIGRATION_V7.md)).
@@ -239,6 +250,21 @@ Each row format:
 | `([linked])` | File exceeded threshold — links to the Actions run instead |
 | ⚠️ / ❌ counts | The build leg read a Unity Editor log (`logMeasured` in its result file; the counts are its log summary's). Omitted for a lane that wrote none — Docker / game-ci — rather than shown as 0 |
 | 📄 logs link | Logs artifact ID is available |
+
+### 🔥 Crashlytics block (full-width field)
+
+Present when an Android leg ran with `crashlytics-symbols: true`. One row per such
+platform, kept out of the Artifacts block because a Firebase build's row (signed
+direct link) is already near Discord's 1024-character field limit:
+
+```
+**Android**: [open crashes](<console url>) · symbols ✅ uploaded
+```
+
+The link is the app's Crashlytics page in the Firebase console: the project from
+`FIREBASE_SERVICE_ACCOUNT_JSON`, the package from the APK's manifest (or the
+`ANDROID_PACKAGE_NAME` variable for an AAB). `symbols ❌ not uploaded` means native
+frames of this build's crashes stay unsymbolicated; the build log says why.
 
 ---
 

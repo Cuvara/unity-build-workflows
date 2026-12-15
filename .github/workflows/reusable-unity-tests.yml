@@ -275,6 +275,19 @@ jobs:
           # for it. Set it for the runner account before checkout.
           & $git.Source config --global core.longpaths true
           Write-Output "git core.longpaths = $(& $git.Source config --global core.longpaths)"
+          # Line endings. Git for Windows installs with core.autocrlf=true, so
+          # a Windows checkout turns every LF text file into CRLF. Unity hashes
+          # text assets as they are on disk, so the same commit gives other
+          # Addressables bundle hashes on Windows than on macOS, and remote
+          # content built here differs from the Assets a macOS player embeds:
+          # players download unchanged bundles again. Check out the bytes the
+          # repository stores, on every OS.
+          & $git.Source config --global core.autocrlf false
+          Write-Output "git core.autocrlf = $(& $git.Source config --global core.autocrlf)"
+          # A repository whose .gitattributes marks files as text without an
+          # eol (`* text=auto`) still gets core.eol, which is CRLF on Windows.
+          & $git.Source config --global core.eol lf
+          Write-Output "git core.eol = $(& $git.Source config --global core.eol)"
           # Unity and Gradle need the OS setting too; it takes admin, so only
           # say how.
           $lp = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -ErrorAction SilentlyContinue).LongPathsEnabled

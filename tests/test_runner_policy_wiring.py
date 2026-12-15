@@ -81,6 +81,14 @@ class TestPipelineWiring:
         labels = PIPELINE["jobs"][job]["with"]["runner-labels"]
         assert f"needs.resolve-config.outputs.{output}" in labels
 
+    def test_content_update_builds_on_its_platform_runner(self):
+        labels = PIPELINE["jobs"]["build-addressables"]["with"]["runner-labels"]
+        assert labels.index("runs-on-content") < labels.index("runs-on-addressables")
+        env = step_by_id(PIPELINE, "resolve-config", "runners")["env"]
+        assert "inputs.content-platform" in env["RS_CONTENT_PLATFORM"]
+        assert "inputs.remote-content == 'assets'" in env["RS_CONTENT_PLATFORM"]
+        assert "inputs.remote-content == 'data'" in env["RS_CONTENT_PLATFORM"]
+
     def test_license_gate_follows_any_docker_job(self):
         cond = PIPELINE["jobs"]["validate-license"]["if"]
         assert "needs.resolve-config.outputs.uses-docker == 'true'" in cond
@@ -88,7 +96,8 @@ class TestPipelineWiring:
 
     def test_selection_is_a_job_output(self):
         outputs = PIPELINE["jobs"]["resolve-config"]["outputs"]
-        for key in ("runner-selection", "uses-docker", "runs-on-unitytests", "runs-on-addressables"):
+        for key in ("runner-selection", "uses-docker", "runs-on-unitytests", "runs-on-addressables",
+                    "runs-on-content"):
             assert outputs[key] == f"${{{{ steps.runners.outputs.{key} }}}}"
 
     def test_policy_file_is_checked_out(self):

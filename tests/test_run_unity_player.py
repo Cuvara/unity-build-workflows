@@ -137,6 +137,21 @@ def test_all_runs_editmode_then_playmode_and_never_fails_the_step(test_editor, t
     assert (tmp_path / "res" / "PlayMode").is_dir()
 
 
+def test_a_crash_without_results_fails_the_step_after_the_other_mode_ran(tmp_path):
+    fake = tmp_path / "UnityCrash"
+    fake.write_text(
+        "#!/bin/sh\n"
+        'case "$*" in *EditMode*) exit 139 ;; esac\n'
+        "exit 0\n")
+    fake.chmod(0o755)
+    r = subprocess.run(["bash", str(SCRIPT), "--tests", "All", "--project", "p",
+                        "--editor", str(fake), "--results-dir", str(tmp_path / "res")],
+                       capture_output=True, text=True, cwd=tmp_path)
+    assert r.returncode == 1
+    assert "Unity EditMode tests did not finish" in r.stdout
+    assert "Running Unity PlayMode tests..." in r.stdout
+
+
 def test_a_relative_results_dir_is_made_absolute(test_editor, tmp_path):
     fake, calls = test_editor
     subprocess.run(["bash", str(SCRIPT), "--tests", "EditMode", "--project", "p",

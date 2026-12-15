@@ -435,6 +435,9 @@ def _results_by_platform(results_dir):
 def diagnostics(results_dir, build_type, artifact_map_file=None):
     """One `Platform=errors,warnings,logsId,binId,artifactName,downloadUrl[|directUrl]`
     line per platform that has an artifact name, for discord-upload-build.
+    Also `platform-crashlytics`: one `Platform=<crashlyticsUrl>,<symbolsUploaded>`
+    line per platform whose build reported a Crashlytics page (Android with
+    crashlytics-symbols), kept apart so the line above keeps its format.
 
     The counts come from the build leg's own log summary (errorCount /
     warningCount in its result), and only when that leg actually read an
@@ -454,9 +457,11 @@ def diagnostics(results_dir, build_type, artifact_map_file=None):
                 ids.setdefault(parts[0], parts[1])
     results = _results_by_platform(results_dir)
 
-    lines, total_errors, total_warnings, any_log = [], 0, 0, False
+    lines, crash_lines, total_errors, total_warnings, any_log = [], [], 0, 0, False
     for platform in PLATFORMS:
         row = results.get(platform, {})
+        if row.get("crashlyticsUrl"):
+            crash_lines.append("%s=%s,%s" % (platform, row["crashlyticsUrl"], row.get("symbolsUploaded") or ""))
         # Artifacts are named {product}_{version}_{build}_{type}_{platform}[_{kind}].
         pattern = re.compile(r"_%s_%s(_[a-z0-9]+)?$" % (re.escape(build_type),
                                                         re.escape(platform.lower())))
@@ -485,6 +490,10 @@ def diagnostics(results_dir, build_type, artifact_map_file=None):
         with open(out, "a") as fh:
             fh.write("platform-diagnostics<<EOF\n")
             for line in lines:
+                fh.write(line + "\n")
+            fh.write("EOF\n")
+            fh.write("platform-crashlytics<<EOF\n")
+            for line in crash_lines:
                 fh.write(line + "\n")
             fh.write("EOF\n")
             # Empty, so the embed omits the field instead of claiming a zero.

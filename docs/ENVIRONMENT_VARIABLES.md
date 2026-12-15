@@ -67,6 +67,7 @@ The full mapping is in [BRANCH_FLOW_CONTRACT.md](BRANCH_FLOW_CONTRACT.md) and
 | `TEST_ENABLED` | `TEST_{DEVELOP,STAGING,RELEASE}_ENABLED` | `true` \| `false` | `false` / `true` |
 | `ADDRESSABLES_ENABLED` | `ADDRESSABLES_{DEVELOP,STAGING,RELEASE}_ENABLED` | `true` \| `false` | `false` / `true` |
 | `UNITY_DEFINE_SYMBOLS` | `UNITY_{DEVELOP,STAGING,RELEASE}_DEFINE_SYMBOLS` | `;`-separated symbols, added to the project's own | `DEV_CHEATS;LOG_VERBOSE` / *(unset)* |
+| `UNITY_BUILD_PROFILES` | a fixed `build-profiles` workflow input | comma-separated `Platform=Profile` pairs | `Android=Android_Develop` / `Android=Android_Release` |
 
 Values are validated exactly as the per-branch names are: an unknown platform
 or a boolean other than `true`/`false` fails Resolve Build Config, and the
@@ -92,6 +93,40 @@ reported as skipped.
 ---
 
 ## 3. Priority
+
+### Unity Build Profiles
+
+Set **Settings > Environments > environment > Environment variables >
+UNITY_BUILD_PROFILES** to select committed Unity 6 profile assets per environment:
+
+| GitHub Environment | `UNITY_BUILD_PROFILES` example |
+|---|---|
+| `development` | `Android=Android_Develop` |
+| `staging` | `Android=Android_Staging` |
+| `production` | `Android=Android_Release` |
+
+Use the names of your project's assets under `Assets/Settings/Build Profiles`,
+or project-relative `.asset` paths. Multiple platforms can share the variable:
+`Android=Android_Staging,iOS=iOS-Staging`. Commit those assets before running CI.
+
+Priority is **non-empty `build-profiles` input > environment variable >
+repository variable > project Player Settings**. This applies to push and
+manual builds. Pull requests have no environment and use repository values
+only. Leave the caller's `build-profiles` input empty to use this setting;
+`Android=ProjectSettings` explicitly opts out of the variable for Android.
+
+Profile selection requires the toolkit's PlayerBuilder on a supported lane
+(`build-engine=local`, or Docker on Windows). If the project has its own global
+`PlayerBuilder`, set `UNITY_BUILD_METHOD` in the same environment to
+`Company.BuildPipeline.Editor.PlayerBuilder.Build`. The existing guard rejects
+unsupported builders and the Linux GameCI lane rather than ignoring profiles.
+
+The profile owns its defines and Player Settings. For example, a game can use
+`STAGING` / `PRODUCTION` to choose Addressables data and use Google Drive in its
+development profile. The toolkit selects the profile; the game's loading code
+implements those source choices. `UNITY_DEFINE_SYMBOLS` remains additive, so
+avoid adding conflicting environment symbols there. See
+[TOOLKIT_BUILD_PACKAGE.md](TOOLKIT_BUILD_PACKAGE.md#build-profiles).
 
 ### Push and pull request
 
@@ -158,6 +193,13 @@ variables, which would otherwise win.
 
 ### Stays at repository level
 
+Discord routes are resolved in `resolve-config`, which declares the selected
+environment. Set `DISCORD_THREAD_ID_ANDROID` and `DISCORD_THREAD_ID_IOS` per
+environment; they take priority over legacy `DISCORD_THREAD_ID_<ENV>_<PLATFORM>`
+variables. The resolved routes are passed to `notify-discord` as job outputs.
+Pull requests use repository values only. See
+[DISCORD_NOTIFICATIONS.md](DISCORD_NOTIFICATIONS.md).
+
 These are read before an environment is known, or by jobs that declare none:
 
 | Variable | Why |
@@ -165,7 +207,6 @@ These are read before an environment is known, or by jobs that declare none:
 | `BUILD_ENVIRONMENT_SECRETS` | decides whether there is an environment at all (`select-environment` reads it) |
 | `UNITY_VERSION` | validated in `resolve-config` too, but `ProjectVersion.txt` is the source of truth anyway |
 | `BUILD_DELIVERY`, `ARTIFACT_STORAGE` | passed by the pipeline to the reusable build workflow; a job that calls a reusable workflow cannot declare an environment |
-| `DISCORD_THREAD_ID*` | read by `notify-discord`, which declares no environment. Per-platform routing lives in `.github/discord.json` ([DISCORD_NOTIFICATIONS.md](DISCORD_NOTIFICATIONS.md)) |
 | `UNITY_LICENSE_VERSION`, `IDENTITY_DRIFT`, `POST_TEST_CHECK_RUN` | read by jobs without an environment |
 
 A value set for these in an environment is ignored. Keep them in

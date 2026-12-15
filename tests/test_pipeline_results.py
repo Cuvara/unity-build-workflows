@@ -159,3 +159,14 @@ def test_the_build_leg_records_whether_it_read_a_log():
     assert '"logMeasured": "true" if env("LOG_FOUND") == "true" else "false"' in script
     summariser = (REPO_ROOT / "scripts" / "common" / "summarise_unity_log.py").read_text(encoding="utf-8")
     assert "log-found=" in summariser
+
+
+def test_crashlytics_links_are_reported_apart(tmp_path):
+    d = results(tmp_path,
+                build("Android", crashlyticsUrl="https://console/crash", symbolsUploaded="true"),
+                build("WebGL"))
+    _, out, _ = run(tmp_path, "diagnostics", "--results-dir", d, "--build-type", "development")
+    assert out["platform-crashlytics"].strip() == "Android=https://console/crash,true"
+    # The diagnostics line keeps its six fields.
+    android = dict(l.split("=", 1) for l in out["platform-diagnostics"].splitlines())["Android"]
+    assert len(android.split(",")) == 6

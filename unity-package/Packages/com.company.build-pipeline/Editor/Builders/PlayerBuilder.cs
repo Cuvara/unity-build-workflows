@@ -201,6 +201,10 @@ namespace Company.BuildPipeline.Editor
                           + $"Android versionCode {PlayerSettings.Android.bundleVersionCode}, "
                           + $"iOS build {PlayerSettings.iOS.buildNumber}");
 
+                // Apple's Unity plug-ins only find their native libraries in batchmode when
+                // the session imported something; on a warm Library they link nothing.
+                ApplePluginsBatchmode.EnsureInitialized(target);
+
                 BuildReport report;
 #if UNITY_6000_0_OR_NEWER
                 if (profile != null)

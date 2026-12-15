@@ -128,6 +128,7 @@ if [ -n "${TEST_MODE}" ]; then
   # the workspace. On Windows the editor is a native program and argument
   # conversion is off (above), so it gets a C:/ path, not /c/.
   case "${RESULTS_DIR}" in /*|[A-Za-z]:*) ;; *) RESULTS_DIR="${PWD}/${RESULTS_DIR}" ;; esac
+  NO_RESULT=0
   for MODE in "${MODES[@]}"; do
     OUT="${RESULTS_DIR}/${MODE}"
     OUT_ARG="${OUT}"
@@ -144,8 +145,15 @@ if [ -n "${TEST_MODE}" ]; then
     RC=0
     run_unity "${OUT}/Editor.log" "${TEST_ARGS[@]}" || RC=$?
     [ "${RC}" -eq 0 ] || echo "::warning::${MODE} tests exited with code ${RC}"
+    # 0 = passed, 2 = some failed: the parsed results decide. Any other code
+    # without a results file is a crash or a run that never started, and the
+    # results of the other mode must not hide it.
+    if [ "${RC}" -ne 0 ] && [ "${RC}" -ne 2 ] && [ ! -f "${OUT}/results.xml" ]; then
+      echo "::error title=Unity ${MODE} tests did not finish::Unity stopped with code ${RC} before it wrote results. The reason is at the end of ${MODE}/Editor.log in the test artifact."
+      NO_RESULT=1
+    fi
   done
-  exit 0
+  exit "${NO_RESULT}"
 fi
 
 ARGS=(-batchmode -nographics -quit -projectPath "${PROJECT}")
@@ -153,6 +161,28 @@ ARGS=(-batchmode -nographics -quit -projectPath "${PROJECT}")
 if [ "${PLATFORM}" = "Addressables" ] || [ "${ADDR_ONLY}" -eq 1 ]; then
   # Content only. The player build that may follow is a separate invocation.
   ARGS+=(-executeMethod "${ADDR_METHOD:-AddressableBuilder.Build}" -logFile "${LOG_FILE}")
+  # Remote content is per platform (docs/REMOTE_CONTENT.md): build it for that
+  # target. Without CONTENT_BUILD_TARGET the active target is kept, as before.
+  case "${CONTENT_BUILD_TARGET:-}" in
+    "")        ;;
+    Android|iOS|WebGL) ARGS+=(-buildTarget "${CONTENT_BUILD_TARGET}") ;;
+    Windows64) ARGS+=(-buildTarget StandaloneWindows64) ;;
+    Linux64)   ARGS+=(-buildTarget StandaloneLinux64) ;;
+    *) die "run_unity_player.sh: no remote content for platform '${CONTENT_BUILD_TARGET}'" ;;
+  esac
+  # The same arguments the docker lane passes as game-ci customParameters, so
+  # a content builder can read either; CONTENT_* stay in the environment too.
+  if [ -n "${CONTENT_MODE:-}" ]; then
+    case "${CONTENT_MODE}" in
+      assets|data) ;;
+      *) die "run_unity_player.sh: CONTENT_MODE must be assets or data (got '${CONTENT_MODE}'): full, update and pack were removed in toolkit v9" ;;
+    esac
+    ARGS+=(-contentMode "${CONTENT_MODE}")
+    if [ -n "${CONTENT_RELEASE_ID:-}" ]; then ARGS+=(-contentReleaseId "${CONTENT_RELEASE_ID}"); fi
+    if [ "${CONTENT_EMBED:-}" = "true" ]; then ARGS+=(-contentEmbed); fi
+    if [ "${CONTENT_MODE}" = "assets" ] && [ -n "${CONTENT_STATE:-}" ]; then ARGS+=(-contentState "${CONTENT_STATE}"); fi
+    if [ "${CONTENT_MODE}" = "data" ] && [ -n "${CONTENT_DATA_VERSION:-}" ]; then ARGS+=(-contentDataVersion "${CONTENT_DATA_VERSION}"); fi
+  fi
 else
   # One mapping for every native lane -- the docker lanes resolve the same
   # names in the "Map platform to targetPlatform" step.

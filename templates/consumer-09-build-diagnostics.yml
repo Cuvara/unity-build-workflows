@@ -54,7 +54,7 @@ jobs:
         with:
           repository: Cuvara/unity-build-workflows
           # Same ref the build used.
-          ref: v7
+          ref: v9
           path: .toolkit
 
       - name: Report what Unity said

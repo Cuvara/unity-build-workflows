@@ -16,6 +16,9 @@ C6  only the project's Library/ is spared, not a Library/ folder elsewhere
 C7  PROJECT_PATH '.' (project at the repository root) works
 C8  both jobs check out with clean: false and run the script after the
     toolkit checkout, passing CLEAN_BUILD and PROJECT_PATH
+C9  Windows with core.autocrlf=false, core.eol=lf: files an earlier CRLF checkout wrote are
+    rewritten as stored (LF), once per workspace; Library/ is kept
+C10 other OSes: nothing is rewritten
 """
 
 import os
@@ -68,7 +71,7 @@ def _repo(tmp_path: Path, project: str = "Game") -> Path:
     return repo
 
 
-def run_clean(repo: Path, project: str = "Game", clean_build=None):
+def run_clean(repo: Path, project: str = "Game", clean_build=None, runner_os=None):
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": os.environ.get("HOME", str(repo)),
@@ -76,6 +79,8 @@ def run_clean(repo: Path, project: str = "Game", clean_build=None):
     }
     if clean_build is not None:
         env["CLEAN_BUILD"] = clean_build
+    if runner_os is not None:
+        env["RUNNER_OS"] = runner_os
     return subprocess.run(
         ["bash", str(SCRIPT)], cwd=repo, capture_output=True, text=True, timeout=30, env=env
     )
@@ -136,3 +141,50 @@ def test_jobs_checkout_without_clean_and_run_the_script(workflow):
     assert "scripts/common/clean_workspace.sh" in clean["run"]
     assert clean["env"]["CLEAN_BUILD"] == "${{ inputs.clean-build }}"
     assert clean["env"]["PROJECT_PATH"] == "${{ inputs.project-path }}"
+
+
+def _crlf_workspace(tmp_path: Path) -> Path:
+    # A workspace an earlier job checked out with core.autocrlf=true: the blob is
+    # LF, the file on disk CRLF, and the index stat matches, so git sees it clean.
+    repo = _repo(tmp_path)
+    run_clean(repo)
+    _git(repo, "config", "core.autocrlf", "true")
+    a = repo / "Game" / "Assets" / "a.cs"
+    a.unlink()
+    _git(repo, "checkout", "--", "Game/Assets/a.cs")
+    assert a.read_bytes() == CRLF
+    # An old file, as on a runner: not "racily clean", so git trusts the index stat
+    # instead of comparing the content (which would make the reset rewrite it anyway).
+    os.utime(a, (1_600_000_000, 1_600_000_000))
+    _git(repo, "update-index", "--refresh")
+    _git(repo, "config", "core.autocrlf", "false")
+    # What the Windows job sets: core.eol=lf also covers `* text=auto` repositories.
+    _git(repo, "config", "core.eol", "lf")
+    (repo / "Game" / "Library").mkdir(exist_ok=True)
+    (repo / "Game" / "Library" / "ArtifactDB").write_bytes(b"db")
+    return repo
+
+
+CRLF = b"tracked" + bytes([13, 10])
+LF = b"tracked" + bytes([10])
+
+
+def test_windows_rewrites_crlf_checkout_once(tmp_path):
+    repo = _crlf_workspace(tmp_path)
+    r = run_clean(repo, runner_os="Windows")
+    assert r.returncode == 0, r.stderr
+    assert (repo / "Game" / "Assets" / "a.cs").read_bytes() == LF  # C9
+    assert (repo / ".git" / "toolkit-eol-lf").exists()  # C9
+    assert (repo / "Game" / "Library" / "ArtifactDB").exists()  # C9
+    assert "Line endings: rewrote" in r.stdout
+    again = run_clean(repo, runner_os="Windows")
+    assert again.returncode == 0, again.stderr
+    assert "Line endings: rewrote" not in again.stdout  # C9: once
+
+
+def test_other_os_rewrites_nothing(tmp_path):
+    repo = _crlf_workspace(tmp_path)
+    r = run_clean(repo, runner_os="macOS")
+    assert r.returncode == 0, r.stderr
+    assert (repo / "Game" / "Assets" / "a.cs").read_bytes() == CRLF  # C10
+    assert not (repo / ".git" / "toolkit-eol-lf").exists()  # C10

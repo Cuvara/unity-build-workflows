@@ -10,6 +10,337 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
 
 ## [Unreleased]
 
+### Added
+
+- **`ios-sync-firebase-devices` with an App Store profile.** A build whose
+  `IOS_PROVISIONING_PROFILE_BASE64` is an App Store profile (installable on no device) now creates
+  the ad-hoc profile `<name> AdHoc` with the same app id and certificate, keeps it up to date with
+  the Firebase testers' devices, and exports ad-hoc. Before, the step skipped, and the IPA it sent
+  to Firebase installed nowhere. Nobody makes an ad-hoc profile by hand.
+
+- **`ios-sync-firebase-devices` input (iOS on Firebase).** Before signing, the iOS build gets the
+  UDIDs of the app's Firebase App Distribution testers and registers the new ones on the Apple
+  Developer account. When `IOS_PROVISIONING_PROFILE_BASE64` lacks one, it regenerates that
+  profile (same name, type, app id and certificate) through the App Store Connect API and signs
+  with it, so testers' devices no longer have to be added by hand.
+  `scripts/ios/sync_firebase_devices.sh`, the `ios sync_firebase_devices` lane.
+  Needs ASC key role Admin and Firebase App Distribution Admin. Off by default; never fails the
+  build (on failure it signs with the secret profile).
+
+- **`crashlytics-symbols` input (Android).** After delivery, the build job uploads the
+  `*.symbols.zip` Unity wrote next to the APK/AAB to Firebase Crashlytics
+  (`scripts/android/upload_crashlytics_symbols.py`, `firebase crashlytics:symbols:upload`),
+  on the runner that built it: with firebase storage the build folder is never an
+  artifact, so the symbols existed nowhere else. Uses `FIREBASE_SERVICE_ACCOUNT_JSON`
+  (role **Firebase Crash Symbol Uploader**) and `FIREBASE_APP_ID_ANDROID`; runs the Firebase
+  CLI from PATH or through `npx firebase-tools@<FIREBASE_TOOLS_VERSION>`. Off by default,
+  and never fails the build. The Discord build message gets a 🔥 Crashlytics field: the
+  app's Crashlytics page and whether this build's symbols were uploaded.
+- **Content release on Discord.** `publish-content.yml` takes the optional
+  `DISCORD_WEBHOOK_URL` secret and a `notify` job posts each release to the webhook's own
+  channel (not a thread): version, files, size and storages per platform, or the failed
+  jobs. New inputs `build-result`, `content`, `platforms`, `data-version`; new output
+  `details`. The consumer template runs it with `if: always()` so a failed build is posted
+  too (nothing is published then). Callers that pass none of this behave as before.
+
+### Fixed
+
+- **`ios-sync-firebase-devices` signs with the regenerated profile.** The lane took the
+  return value of `get_provisioning_profile` as the profile's path, but that value is the UUID (nil
+  with `skip_install`). The profile was regenerated on Apple, then the step reported "a profile at
+  'None'" and the build signed with the old one. The path now comes from `SIGH_PROFILE_PATH`.
+
+- **`ios-sync-firebase-devices` regenerates the profile.** The lane passed both `adhoc:` and
+  `development:` (one of them `false`) to `get_provisioning_profile`, which fastlane refuses
+  ("You can't enable both :development and :adhoc"): the devices were registered, but the build
+  signed with the old profile. Only the option in use is passed now.
+
+- **A signed iOS leg reports its IPA.** The build result (Discord, final report) took the type,
+  name and size of the unsigned Xcode project Unity wrote, so a 332 MB signed IPA delivered to
+  Firebase was posted as "3416 MB · Xcode project (unsigned)". Once the IPA manifest is
+  written, the result says IPA, with the IPA's name and size.
+
+- **Player rows build embedded Assets under the caller's `content-release-id`.** The pipeline
+  passed it only to the Addressables job, so each player made its own id. With
+  `content-transfer: direct`, `publish-content.yml` then found nothing staged under the
+  caller's id ("No staged content for iOS"). A data id (`remote-content: data`) is not passed.
+
+- **iOS builds with Apple's Unity plug-ins (`com.apple.unityplugin.*`) link again.** In a
+  batchmode build on a warm `Library/`, Apple.Core never filled its table of native
+  libraries (it does so only when the session imports something), embedded no framework,
+  and `xcodebuild archive` failed with undefined `_AppleCore_*` / `_NSNumber_*` / `_GK*`
+  symbols. `PlayerBuilder` now runs the plug-ins' batchmode initialization before
+  `BuildPlayer` for Apple targets (`ApplePluginsBatchmode`, reflection only).
+- **A build leg whose Unity build succeeded but whose job then failed is reported as a
+  failure.** `write_build_result.py` now reads `JOB_STATUS` (`job.status`) as well as the Unity
+  build step's outcome. An iOS job whose archive/export or signing failed was reported "success"
+  with an unsigned Xcode project, so Discord said "Build Success" with no app to install.
+
+- **Public storage reads name a user agent.** Cloudflare's Browser Integrity Check refused
+  urllib's default `Python-urllib/x.y` (error 1010, HTTP 403) on an R2 custom domain, so
+  the Assets baseline and the asset-schema check could not read R2 and relied on another
+  storage answering first.
+
+### Changed
+
+- **A failed remote content upload no longer fails the build.** "Upload remote content" (and the
+  new "Stage remote content") are `continue-on-error`: the app is still signed, exported and
+  delivered; the job summary warns and `publish-content.yml` reports the missing platform
+  (with `direct`, it publishes the others and fails naming it).
+- `publish-content.yml` declares its permissions per job instead of for the workflow.
+- `unity-pipeline.yml` passes `content-targets` to the player rows too.
+- **Discord platform variables take priority over legacy environment names.**
+  Set `DISCORD_THREAD_ID_ANDROID` / `DISCORD_THREAD_ID_IOS` in each GitHub
+  Environment; the environment-scoped resolver passes the routes to Notify
+  Discord. Legacy `DISCORD_THREAD_ID_<ENV>_<PLATFORM>` names remain fallbacks.
+
+- **`assets-baseline` defaults to `latest`**: the last Assets version published of the
+  project's asset schema (read from `RemoteContentConfig.asset`, passed as
+  `fetch-baseline --asset-schema`), found over the storages' public URLs. Games now
+  deliver content through Remote Config, so `live.json` is gone and `live` always fell
+  back to a full build. `live` stays for older games.
+
+### Added
+
+- **Remote content without GitHub artifacts: `content-transfer: direct`** (`unity-pipeline.yml`,
+  `reusable-build-platform.yml`). Each build job uploads its content to the storages itself
+  (`publish_content.py stage`: bundles in place, the rest under `_staging/<release id>/<platform>/`);
+  `publish-content.yml` with `transfer: direct`, `release-id` and `staged-platforms` numbers and
+  publishes it (`fetch-staged`, `publish`, `clean-staged`). A GitHub Free Actions storage quota
+  no longer blocks app builds. Needs `content-targets` and the new optional
+  `CONTENT_STORAGE_CREDENTIALS` secret on the pipeline. Default stays `artifact`.
+- **`content-publish`** (boolean, default `true`): `false` builds and embeds the content but
+  uploads nothing, for a caller that will not run `publish-content.yml`.
+- **`publish-content.yml` `delete-artifacts`**: deletes the run's content artifacts once published.
+- **Environment-scoped Unity Build Profiles.** `UNITY_BUILD_PROFILES` selects
+  per-platform profiles in the selected GitHub Environment, with repository
+  fallback. A non-empty `build-profiles` input still wins, and unset values
+  keep the existing Player Settings behavior.
+
+- **Assets versions are Addressables content updates against a baseline** (any OS can
+  build them). "Prepare remote content" runs the new `publish_content.py fetch-baseline`:
+  the Assets version `live.json` serves (or `assets-baseline`), its bundles and its
+  `addressables_content_state.bin`, over public URLs; Unity gets `-contentState` /
+  `CONTENT_STATE` on every lane. Unchanged assets keep the baseline's bundles even when
+  another OS builds, so players download only what changed. New inputs of
+  `unity-pipeline.yml`: `content-targets`, `content-project`, `assets-baseline`
+  (`live` | a version | `none`), `assets-baseline-env`. No baseline with a content state
+  (versions published before this) = a full build with a warning. The game needs a
+  content builder that reads `-contentState` (GameFoundation Core RemoteContent).
+
+## [9.0.2] — 2026-12-09
+
+### Fixed
+
+- **Windows checkouts set `core.eol=lf` too.** A repository whose `.gitattributes` says
+  `* text=auto` without an eol (a submodule, for example) still checked out CRLF on
+  Windows with `core.autocrlf=false`: Spine `.atlas.txt` text assets differed from the
+  macOS build. `clean_workspace.sh` rewrites such workspaces once more (new marker).
+
+## [9.0.1] — 2026-12-09
+
+### Fixed
+
+- **Content builds kept their runner pin.** With `runner-labels` pinned (Content / Release
+  `runner: macOS`), `runs-on-content` was `[]`, which won over `runs-on-addressables` in the
+  workflow's `||` and sent the Addressables job to any self-hosted runner. The scheduler
+  now writes `runs-on-content` only when it has labels.
+- **Windows checkouts keep the stored line endings.** Windows jobs set
+  `core.autocrlf=false` before the checkout, and `clean_workspace.sh` rewrites a workspace
+  an earlier CRLF checkout left, once (project and submodules). A CRLF checkout gave other
+  Addressables bundle hashes than macOS, so remote content built on Windows replaced
+  unchanged bundles a macOS player embeds.
+
+## [9.0.0] — 2026-12-08
+
+Two remote content lines, **Data** and **Assets**, both versioned apart from the app.
+Migration from v8: [docs/REMOTE_CONTENT.md](docs/REMOTE_CONTENT.md#migrating-from-v8).
+
+### Changed — **BREAKING**
+
+- **Assets replace assets updates.** An Assets version holds every remote Addressables
+  group (events included), is numbered `{assetSchema}.{n}` (`1.15`: one number for every
+  platform of a release, first free on every storage) and is stored under
+  `{project}/{platform}/assets/{version}/` with `assets-build.json` (`kind: "assets"`)
+  and `asset-types.json`. Unity builds it into `assets/{releaseId}/` with a release id
+  `a-YYYYMMDD-HHMMSS-xxxxxx`. Assets are no longer tied to an app version.
+- `remote-content` (`unity-pipeline.yml`) and `content-mode` (`reusable-build-platform.yml`)
+  take `''`, `assets` or `data` only; `full`, `update` and `pack` now fail the run before
+  Unity starts, on every lane. `content-release-id` carries `a-…` or `d-…`, both checked.
+- `publish-content.yml`: input `only` is renamed `storages`; `baseline-versions` is removed;
+  `toolkit-ref` defaults to `v9`. Output `versions` is `{"assets-<platform>": "1.15",
+  "data-<platform>": "0.0.1.4"}`.
+- `publish_content.py` publishes kinds `assets` and `data` only and refuses v8 reports
+  (`content-build.json`, `pack-build.json`) with a message to rebuild.
+- Content / Release template: content `Data`, `Assets` or `Data + Assets`; the plan makes one
+  Assets release id and one data release id for every platform; no app version.
+- Every template pins `@v9`.
+
+### Added
+
+- **Embedded Assets:** `embed-assets` (boolean) on `unity-pipeline.yml` and
+  `reusable-build-platform.yml`. Each player build (not LinuxServer) first builds the
+  current Assets for its platform with `-contentMode assets -contentEmbed` (Unity copies them
+  into StreamingAssets) and uploads `ServerData/` as `remote-content-<platform>`. The docker,
+  native and Windows-runner Docker lanes pass the same arguments (`CONTENT_EMBED` on the
+  native ones).
+- **Asset schema check:** before uploading Assets, `publish` compares their
+  `asset-types.json` with the latest published one of the same asset schema (read over the
+  storages' public URLs). A removed type or field fails the publish ("bump the asset schema
+  in RemoteContentConfig") unless `--allow-schema-break` / `publish-content.yml` input
+  `allow-schema-break`.
+- Content / Release template: inputs `allow-schema-break` and `runner-type`.
+- Build / Development and Build / Release templates: the boolean `build-addressables` input
+  becomes the choice `content`: `None`, `Addressables`, `Embed Assets`, or
+  `Embed Assets + publish`, which adds a `publish-content.yml` job that publishes the
+  embedded Assets.
+
+### Removed
+
+- Addressables content updates and their baselines: `content-baseline`, `content-state-url`,
+  `publish_content.py resolve-baseline` and `fetch-state`, `--baseline-versions`,
+  `CONTENT_BASELINE` / `CONTENT_STATE`.
+- Content packs: `content-pack-id`, `-contentPackId`, `CONTENT_PACK_ID`, the `packs/` layout.
+
+## [8.0.0] — 2026-12-08
+
+### Changed — **BREAKING**
+
+- **Remote content is stored by version.** Assets versions `{appVersion}.{n}` (`0.0.1.3`)
+  go to `{project}/{platform}/assets/{version}/`, data versions `{blueprintVersion}.{n}`
+  (`0.0.1.4`, one number for every platform of a release) to `data/{version}/`. `publish`
+  allocates the number (first free on every storage) and writes `version`,
+  `baselineVersion`, `notes` and `commitSubject` into the uploaded report.
+- **CI no longer serves content.** `publish-content.yml` loses `promote-channel` and the
+  script loses `--promote-channel`; the `channels/` manifests and `baselines/` pointers
+  are no longer written. A hub chooses what each environment serves (`live.json`).
+  Consumers: remove `promote-channel` from their `publish-content.yml` calls.
+- `resolve-baseline` needs `--app-version` (an app version: its last full build; or the
+  assets version of a full build) and also prints `baseline-version=`.
+- A content update needs `--baseline-versions` (`publish-content.yml` input
+  `baseline-versions`), which the Content / Release template passes from its plan.
+
+### Added
+
+- `publish-content.yml`: inputs `notes`, `baseline-versions`; output `versions`. One
+  publish per repository at a time (versions are numbered there).
+- Content / Release template: input `notes` (also in the run name).
+- **Content packs**: `remote-content: pack` / `content-mode: pack` with `content-pack-id`
+  builds one pack (its own catalog, not tied to an app build); `publish` uploads it to
+  `packs/{pack}/{n}/` (one number for every platform). Content / Release template: option
+  `Pack` and input `pack`. The native lanes now also pass `-contentReleaseId`,
+  `-contentDataVersion` and `-contentPackId` to Unity, like the docker lane.
+
+## [7.4.0] — 2026-12-08
+
+### Added
+
+- **Baselines by app version:** publishing a full build also writes
+  `{project}/{platform}/baselines/{appVersion}.json` and `baselines/latest.json`, and
+  `publish_content.py resolve-baseline` turns an app version (empty = latest, or a build
+  id) into the baseline and its content state URL, from the public URL (no secret).
+- `templates/consumer-12-content-release.yml` (**Content / Release**): one workflow for
+  `Data`, `Assets` or `Assets + Data` on one or both platforms. A plan job makes the data
+  release id and resolves the baselines, one matrix row per (part, platform), one publish.
+
+### Changed
+
+- A data release uploads its artifact as `remote-content-<platform>-data`, so one run can
+  build a platform's assets update and its data (`publish-content.yml` still takes
+  `remote-content-*`).
+
+### Removed
+
+- `templates/consumer-12-remote-content.yml` and `consumer-13-data-release.yml`, replaced
+  by `consumer-12-content-release.yml`.
+
+## [7.3.0] — 2026-12-08
+
+### Added
+
+- **Remote content data releases** (`remote-content: data`): the Addressables job builds the
+  game data alone, in its own catalog, for `content-platform`, with `content-release-id`
+  (`d-YYYYMMDD-HHMMSS-xxxxxx`, one for every platform of a release) and an optional
+  `content-data-version`, on the platform's player runner like a content update. Both are
+  checked before Unity starts and passed as `-contentReleaseId` / `-contentDataVersion`
+  (`CONTENT_RELEASE_ID` / `CONTENT_DATA_VERSION` on the native lanes).
+- `publish_content.py` publishes and registers `data/<release id>/data-build.json` next to
+  the assets builds (bundles first, report last). `--promote-channel` refuses a data release,
+  which is promoted in the hub (it checks the players' data schema per baseline).
+- `templates/consumer-13-data-release.yml`: one release id, one build per platform, publish.
+
+## [7.2.2] — 2026-12-07
+
+### Fixed
+
+- **Remote content update built on the wrong OS:** the Addressables job of a content update
+  ran on the Addressables runner (macOS for some consumers) while the baseline was built by
+  the player job (Windows for Android). The checkouts differ in line endings, so Unity hashed
+  every text asset differently and an update of one CSV re-shipped 433 entries (23 MB). The
+  job now runs on the runner the `content-platform` player job would get (`runs-on-content`
+  from the runner scheduler, `--content-platform` / `RS_CONTENT_PLATFORM`).
+- The content update job is named `Content update <platform>` instead of the configuration
+  (`Production` when no environment was given).
+- `Validate Unity Project` skips the app identity check when the run builds no player.
+
+## [7.2.1] — 2026-12-07
+
+### Fixed
+
+- **Remote content, Unity CCD:** promoting a channel whose manifest already exists
+  (a second promote, a rollback) failed with HTTP 400. Updating a CCD entry by path
+  (`PUT entry_by_path/?path=`) sends no `path` field in the body; CCD refuses it
+  (`found unknown field: path`). Creating an entry still sends it.
+
+## [7.2.0] — 2026-12-07
+
+### Added
+
+- **Remote content.** Addressables content built per platform and published to
+  Cloudflare R2, Unity CCD and any S3-compatible bucket, for games that download
+  content at start-up. `unity-pipeline.yml` takes `remote-content: full | update`
+  (+ `content-platform`, `content-baseline`, `content-state-url`): with it the
+  Addressables build runs for the real target platform (`-buildTarget`; before,
+  a content-only build used the active or `StandaloneLinux64` target), gets
+  `-contentMode` / `-contentBaseline` / `-contentState` on every lane (and
+  `CONTENT_MODE` / `CONTENT_BASELINE` / `CONTENT_STATE` on the native lanes),
+  and `ServerData/` is uploaded as `remote-content-<platform>`. `LinuxServer`
+  rows build no content. New reusable workflow
+  `publish-content.yml` (script `scripts/content/publish_content.py`, caller
+  template `templates/consumer-12-remote-content.yml`) uploads every build to the
+  storages of `CONTENT_TARGETS`, skipping bundles already there, can point a
+  channel at it (only once every storage has the build, and never at a storage
+  that failed) and registers it with a hub. Wiring pinned by
+  `tests/test_remote_content_wiring.py`. Additive: nothing changes for a
+  caller that does not set the new inputs. See `docs/REMOTE_CONTENT.md`.
+
+- **In-app products from a CSV.** New reusable workflow
+  `sync-iap-products.yml` (script `scripts/iap/sync_iap_products.py`, caller
+  template `templates/consumer-40-sync-iap-products.yml`) compares a project's
+  product CSV with Google Play and the App Store and, with `mode: apply`,
+  creates and updates the products. `check` is the default, nothing is ever
+  deleted, and a write runs in the `production` environment. Consumables only.
+  Tested offline; not yet run against a real store. See `docs/IAP_PRODUCTS.md`.
+
+### Fixed
+
+- **A test run that crashes is a failure.** On the native lanes, Unity dying in
+  EditMode only gave a warning; with `test-mode: All` the job could then pass on
+  the PlayMode results alone.
+- **The CI workflow can be started by hand.** `platform: None` (validation and
+  tests, no player) was accepted on a push but stopped a `workflow_dispatch`
+  with "Unknown platform 'None'".
+- **The Gradle cache no longer runs on self-hosted runners.** The `Cache
+  Gradle` step in `reusable-build-platform.yml` now also requires
+  `runner.environment == 'github-hosted'`. A self-hosted runner keeps
+  `~/.gradle` on disk, and the key (`hashFiles('**/*.gradle*')`) covers the
+  `.gradle` files Unity regenerates under `Library/` and `mainTemplate.gradle`,
+  so it changed every run: each Android build downloaded ~2 GB it already had
+  and its post step uploaded a new, ever-bigger entry (1.05 → 1.96 GiB),
+  filling the repository's 10 GB cache budget, and one post step hung for
+  20+ minutes. The `cache-gradle` input description no longer says
+  "docker lane", which the step has never run on.
+
 ## [7.1.2] — 2026-12-01
 
 ### Fixed

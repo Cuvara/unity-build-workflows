@@ -19,15 +19,15 @@ Two sources, read by the pipeline's resolve-config job:
                      Linux64, LinuxServer, Windows64, or "default" for platforms
                      without their own thread. Keys are case-insensitive.
 
-  repository variables (JSON object on stdin, `toJSON(vars)`) — override the
+  environment/repository variables (JSON object on stdin, `toJSON(vars)`) — override the
                      file without a commit:
                        DISCORD_THREAD_ID_<ENV>_<PLATFORM>, DISCORD_THREAD_ID_<PLATFORM>,
                        DISCORD_THREAD_ID_<ENV>, DISCORD_THREAD_ID
 
 Lookup for platform P in environment E (first set wins):
 
-  1. DISCORD_THREAD_ID_<E>_<P>     variable
-  2. DISCORD_THREAD_ID_<P>         variable
+  1. DISCORD_THREAD_ID_<P>         variable (environment value, then repository)
+  2. DISCORD_THREAD_ID_<E>_<P>     legacy variable
   3. threads[E][P]                 file
   4. threads["*"][P]               file
   5. the default thread
@@ -124,8 +124,8 @@ def resolve(variables, environment, threads=None):
     routes = []
     for suffix, name in PLATFORMS:
         key = name.lower()
-        thread = ((_get(variables, f"DISCORD_THREAD_ID_{ENV}_{suffix}") if env else "")
-                  or _get(variables, f"DISCORD_THREAD_ID_{suffix}")
+        thread = (_get(variables, f"DISCORD_THREAD_ID_{suffix}")
+                  or (_get(variables, f"DISCORD_THREAD_ID_{ENV}_{suffix}") if env else "")
                   or here.get(key, "")
                   or everywhere.get(key, ""))
         if thread and thread != default:

@@ -146,7 +146,8 @@ def test_no_lane_hardcodes_a_build_method_default():
     player = "steps.build-package.outputs.player-method || 'PlayerBuilder.Build'"
     addressables = "steps.build-package.outputs.addressables-method || 'AddressableBuilder.Build'"
     assert text.count(player) == 3, "Windows docker, Windows native and bash lanes"
-    assert text.count(addressables) == 5
+    # + the Windows-runner docker lane's embedded Assets build (ADDR_METHOD, v9)
+    assert text.count(addressables) == 6
     for line in text.splitlines():
         stripped = line.strip()
         if stripped.startswith("#") or stripped.startswith("::"):
@@ -218,3 +219,27 @@ def test_new_files_have_meta_files_with_unique_guids(path):
                 guids.setdefault(line[6:].strip(), []).append(meta)
     assert (PACKAGE / path).is_file()
     assert all(len(v) == 1 for v in guids.values()), "duplicate .meta GUIDs"
+
+
+
+# ── Apple's Unity plug-ins in batchmode ──────────────────────────────────────
+
+def test_player_builder_initializes_apple_plugins_right_before_build_player():
+    # Without it, a warm-Library batchmode iOS build embeds no Apple native framework and
+    # xcodebuild archive fails to link UnityFramework (undefined _AppleCore_*, _GK* symbols).
+    src = (EDITOR / "Builders" / "PlayerBuilder.cs").read_text(encoding="utf-8")
+    call = src.index("ApplePluginsBatchmode.EnsureInitialized(target);")
+    assert call < src.index("UnityEditor.BuildPipeline.BuildPlayer(")
+    assert src.index("hooks.RunBeforeBuild(context);") < call
+
+
+def test_apple_plugins_helper_uses_reflection_only_and_never_throws():
+    helper = EDITOR / "PostProcess" / "ApplePluginsBatchmode.cs"
+    src = helper.read_text(encoding="utf-8")
+    assert (helper.parent / (helper.name + ".meta")).is_file()
+    assert "Apple.Core.ApplePlugInEnvironment, Apple.Core.Editor" in src
+    assert "using Apple" not in src, "no compile-time dependency on the plug-ins"
+    assert '"OnPostprocessAllAssets"' in src and '"_appleUnityPackages"' in src
+    assert "catch (Exception" in src
+    asmdef = json.loads((EDITOR / "Company.BuildPipeline.Editor.asmdef").read_text(encoding="utf-8"))
+    assert not any("Apple" in r for r in asmdef["references"])

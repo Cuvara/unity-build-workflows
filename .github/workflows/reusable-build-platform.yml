@@ -164,6 +164,128 @@ on:
         default: false
         type: boolean
 
+      content-mode:
+        description: |
+          Remote content (docs/REMOTE_CONTENT.md), with platform=Addressables: '' (off) | assets | data.
+          The Addressables build runs for content-target-platform (not StandaloneLinux64), gets
+          -contentMode / -contentReleaseId / -contentDataVersion (CONTENT_* on the native lanes), and
+          the project's ServerData/ is uploaded as the artifact remote-content-<platform> (-data for data).
+          assets = an Assets version: every remote Addressables group (assets/<release id>/assets-build.json);
+          data   = a data release: the blueprint data alone, in its own catalog (data/<release id>/data-build.json).
+          A player build embeds Assets with embed-assets instead.
+        required: false
+        default: ''
+        type: string
+
+      embed-assets:
+        description: |
+          Player builds: build the current Assets first (-contentMode assets -contentEmbed) and embed them
+          in the player (StreamingAssets), so the app runs without downloading them. ServerData/ is uploaded
+          as remote-content-<platform>, which publish-content.yml can publish as an Assets version.
+          Ignored for platform Addressables and LinuxServer.
+        required: false
+        default: false
+        type: boolean
+
+      ios-sync-firebase-devices:
+        description: |
+          iOS delivered to Firebase (build-delivery firebase, sign-ios): before signing, register the
+          Firebase testers' devices on the Apple Developer account and sign with a profile that lists them:
+          an ad-hoc/development IOS_PROVISIONING_PROFILE_BASE64 is regenerated when it lacks one; for an
+          app-store one, the ad-hoc profile "<name> AdHoc" (same app id, certificate) is created and kept
+          up to date, and the build exports ad-hoc.
+          Needs APP_STORE_CONNECT_* (role: Admin), FIREBASE_SERVICE_ACCOUNT_JSON (role: Firebase App
+          Distribution Admin) and FIREBASE_APP_ID_IOS. Never fails the build: on failure it signs with
+          the secret profile. docs/IOS_SIGNING.md
+        required: false
+        default: false
+        type: boolean
+      crashlytics-symbols:
+        description: |
+          Android: upload *.symbols.zip (written next to the APK/AAB by the build profile's Debug Symbols
+          setting) to Firebase Crashlytics after delivery, on this runner. Needs FIREBASE_SERVICE_ACCOUNT_JSON
+          (role: Firebase Crash Symbol Uploader) and the FIREBASE_APP_ID_ANDROID variable. Never fails the build.
+        required: false
+        default: false
+        type: boolean
+
+      content-publish:
+        description: |
+          Remote content: hand the built ServerData/ on for publishing (the artifact, or staging on the
+          storages with content-transfer direct). false = the content is still built (and embedded with
+          embed-assets) but nothing is uploaded; the caller then runs no publish-content.yml.
+        required: false
+        default: true
+        type: boolean
+
+      content-transfer:
+        description: |
+          Remote content: how ServerData/ reaches publish-content.yml.
+          artifact = the GitHub artifact remote-content-<platform> (counts against the Actions storage quota);
+          direct   = this job uploads it to the storages itself (`publish_content.py stage`: bundles in place,
+                     the rest under _staging/<release id>/), with content-targets and the
+                     CONTENT_STORAGE_CREDENTIALS secret; publish-content.yml runs with transfer: direct.
+          Either way a failed upload does not fail the build: publish-content.yml reports it.
+        required: false
+        default: 'artifact'
+        type: string
+
+      content-storages:
+        description: "Remote content, content-transfer direct: comma-separated storage ids of content-targets to upload to (empty = all)."
+        required: false
+        default: ''
+        type: string
+
+      content-target-platform:
+        description: "Remote content with platform=Addressables: the platform the content is for (Android | iOS | WebGL | Windows64 | Linux64)."
+        required: false
+        default: ''
+        type: string
+
+      content-release-id:
+        description: |
+          Remote content: the release id Unity builds into, one for every platform of a release:
+          a-YYYYMMDD-HHMMSS-xxxxxx (assets; empty = made here) or d-YYYYMMDD-HHMMSS-xxxxxx (data, required).
+        required: false
+        default: ''
+        type: string
+
+      content-data-version:
+        description: "Data release (content-mode data): the blueprint data version to build; empty = the project's active one."
+        required: false
+        default: ''
+        type: string
+
+      content-targets:
+        description: |
+          Assets (content-mode assets): the storage list (CONTENT_TARGETS JSON; only public_base_url and
+          priority are read, no credentials) to download the baseline from. Empty = a full build.
+        required: false
+        default: ''
+        type: string
+
+      content-project:
+        description: "Assets: the content project (RemoteContentConfig project, e.g. cart-roguelike) whose baseline is downloaded."
+        required: false
+        default: ''
+        type: string
+
+      assets-baseline:
+        description: |
+          Assets: the published Assets version to build an Addressables content update against, so unchanged
+          assets keep its bundles whatever OS builds: latest (the last version published of the project's
+          asset schema), live (what a legacy live.json serves in assets-baseline-env), a version (1.15) or none
+          (a full build). No baseline with a content state = a full build.
+        required: false
+        default: 'latest'
+        type: string
+
+      assets-baseline-env:
+        description: "Assets: the legacy live.json environment whose Assets version is the baseline (assets-baseline: live only)."
+        required: false
+        default: 'prod'
+        type: string
+
       define-symbols:
         description: |
           Extra Scripting Define Symbols to apply before the build (';' or ','
@@ -235,7 +357,7 @@ on:
         type: boolean
 
       cache-gradle:
-        description: Cache Gradle caches/wrapper (docker lane, Android only). Best-effort.
+        description: Cache Gradle caches/wrapper (Android, local build engine on GitHub-hosted runners only). Best-effort.
         required: false
         default: true
         type: boolean
@@ -379,6 +501,11 @@ on:
         required: false
       R2_SECRET_ACCESS_KEY:
         description: Cloudflare R2 secret key, when build-delivery is `r2`.
+        required: false
+      CONTENT_STORAGE_CREDENTIALS:
+        description: >-
+          Remote content with content-transfer direct: the storage keys, JSON keyed by
+          storage id (the same secret publish-content.yml takes). Optional otherwise.
         required: false
       UNITY_EMAIL:
         description: Unity account email. Required for docker lane activation.
@@ -524,6 +651,17 @@ jobs:
     # secrets of the same name. Empty = no environment (repository secrets).
     environment: ${{ inputs.secrets-environment }}
 
+    # Remote content (docs/REMOTE_CONTENT.md). The project's content builder reads
+    # these from the environment; empty = an ordinary Addressables build.
+    # A player row with embed-assets builds Assets for its own platform and embeds
+    # them (CONTENT_MODE=assets, CONTENT_EMBED=true). CONTENT_RELEASE_ID is set by
+    # "Prepare remote content" (content-release-id, or a new a-... id for Assets).
+    env:
+      CONTENT_MODE:         ${{ inputs.platform == 'Addressables' && inputs.content-mode || (inputs.embed-assets && inputs.platform != 'Addressables' && inputs.platform != 'LinuxServer') && 'assets' || '' }}
+      CONTENT_EMBED:        ${{ inputs.platform != 'Addressables' && inputs.platform != 'LinuxServer' && inputs.embed-assets && 'true' || '' }}
+      CONTENT_DATA_VERSION: ${{ inputs.content-data-version }}
+      CONTENT_BUILD_TARGET: ${{ (inputs.platform == 'Addressables' && inputs.content-mode != '' && inputs.content-target-platform) || (inputs.platform != 'Addressables' && inputs.platform != 'LinuxServer' && inputs.embed-assets && inputs.platform) || '' }}
+
     outputs:
       result:                 ${{ steps.set-outputs.outputs.result }}
       artifact-url:           ${{ steps.set-outputs.outputs.artifact-url }}
@@ -588,6 +726,19 @@ jobs:
           # for it. Set it for the runner account before checkout.
           & $git.Source config --global core.longpaths true
           Write-Output "git core.longpaths = $(& $git.Source config --global core.longpaths)"
+          # Line endings. Git for Windows installs with core.autocrlf=true, so
+          # a Windows checkout turns every LF text file into CRLF. Unity hashes
+          # text assets as they are on disk, so the same commit gives other
+          # Addressables bundle hashes on Windows than on macOS, and remote
+          # content built here differs from the Assets a macOS player embeds:
+          # players download unchanged bundles again. Check out the bytes the
+          # repository stores, on every OS.
+          & $git.Source config --global core.autocrlf false
+          Write-Output "git core.autocrlf = $(& $git.Source config --global core.autocrlf)"
+          # A repository whose .gitattributes marks files as text without an
+          # eol (`* text=auto`) still gets core.eol, which is CRLF on Windows.
+          & $git.Source config --global core.eol lf
+          Write-Output "git core.eol = $(& $git.Source config --global core.eol)"
           # Unity and Gradle need the OS setting too; it takes admin, so only
           # say how.
           $lp = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -ErrorAction SilentlyContinue).LongPathsEnabled
@@ -954,7 +1105,7 @@ jobs:
             Library-${{ inputs.platform }}-
             Library-
 
-      # ── Step 6b: Cache Gradle (Android, native lane only) ──────────────────
+      # ── Step 6b: Cache Gradle (Android, native lane, GitHub-hosted only) ───
       # Best-effort — cache misses/failures never fail the build.
       #
       # NOT on the docker lane. Unity runs Gradle inside the container, with
@@ -965,8 +1116,16 @@ jobs:
       # Eight seconds a build for nothing, and a step name that told anyone
       # reading it that Gradle was cached when it was not. Library/ is cached
       # separately and does cover Bee's output.
+      #
+      # NOT on self-hosted runners either. Their ~/.gradle already persists on
+      # the machine, so restoring it only downloads what is already there, and
+      # the key never repeats: hashFiles('**/*.gradle*') covers the .gradle
+      # files Unity regenerates under Library/ and mainTemplate.gradle, so it
+      # changes every run, never hits exactly, and every post step uploads a
+      # new, bigger entry (measured: ~2 GB down and up per build, entries
+      # growing 1.05 -> 1.96 GiB, the repo's 10 GB cache budget nearly full).
       - name: Cache Gradle
-        if: ${{ inputs.cache-gradle == true && inputs.platform == 'Android' && inputs.build-engine != 'docker' && steps.ios-guard.outputs.blocked != 'true' }}
+        if: ${{ inputs.cache-gradle == true && inputs.platform == 'Android' && inputs.build-engine != 'docker' && runner.environment == 'github-hosted' && steps.ios-guard.outputs.blocked != 'true' }}
         continue-on-error: true
         uses: actions/cache@v4
         with:
@@ -1000,12 +1159,118 @@ jobs:
           key: addr-${{ inputs.platform }}-${{ hashFiles('**/AddressableAssetsData/**') }}
           restore-keys: addr-${{ inputs.platform }}-
 
+      # ── Step 7-: Prepare remote content ──────────────────────────────────
+      # Content builds are per platform: the target the Addressables build runs
+      # for is CONTENT_BUILD_TARGET, never the StandaloneLinux64 default. The
+      # same -content* arguments reach Unity on every lane (game-ci
+      # customParameters here, run_unity_player.sh on the native ones).
+      - name: Prepare remote content
+        id: content-prep
+        if: ${{ (env.CONTENT_MODE != '' || inputs.content-mode != '') && steps.ios-guard.outputs.blocked != 'true' }}
+        shell: bash
+        env:
+          PROJECT:        ${{ inputs.project-path }}
+          PLATFORM:       ${{ inputs.platform }}
+          INPUT_MODE:     ${{ inputs.content-mode }}
+          RELEASE_ID:     ${{ inputs.content-release-id }}
+          TARGETS:        ${{ inputs.content-targets }}
+          CPROJECT:       ${{ inputs.content-project }}
+          BASELINE:       ${{ inputs.assets-baseline }}
+          BASELINE_ENV:   ${{ inputs.assets-baseline-env }}
+          UNITY_VER:      ${{ inputs.unity-version }}
+          CONTENT_TRANSFER: ${{ inputs.content-transfer }}
+        run: |
+          set -Eeuo pipefail
+          # ServerData/ is deleted below: never outside the workspace.
+          PROJECT="${PROJECT:-.}"
+          if [[ "${PROJECT}" == /* || "${PROJECT}" =~ ^[A-Za-z]: || "/${PROJECT}/" == */../* ]]; then
+            echo "::error::project-path must be a relative path inside the workspace (got '${PROJECT}')."
+            exit 1
+          fi
+          if [[ "${PLATFORM}" != "Addressables" && -n "${INPUT_MODE}" ]]; then
+            echo "::error::content-mode is for platform=Addressables (got '${INPUT_MODE}' on ${PLATFORM}); a player build embeds Assets with embed-assets."
+            exit 1
+          fi
+          case "${CONTENT_TRANSFER:-artifact}" in
+            artifact|direct) ;;
+            *) echo "::error::content-transfer must be artifact or direct (got '${CONTENT_TRANSFER}')."; exit 1 ;;
+          esac
+          case "${CONTENT_MODE}" in
+            assets|data) ;;
+            *) echo "::error::content-mode must be '', assets or data (got '${CONTENT_MODE}'): full, update and pack were removed in toolkit v9 (docs/REMOTE_CONTENT.md)."; exit 1 ;;
+          esac
+          if [[ -z "${CONTENT_BUILD_TARGET}" ]]; then
+            echo "::error::Remote content with platform=Addressables needs content-target-platform."
+            exit 1
+          fi
+          case "${CONTENT_BUILD_TARGET}" in
+            Android|iOS|WebGL) TARGET="${CONTENT_BUILD_TARGET}" ;;
+            Windows64)         TARGET=StandaloneWindows64 ;;
+            Linux64)           TARGET=StandaloneLinux64 ;;
+            *) echo "::error::No remote content for platform '${CONTENT_BUILD_TARGET}'."; exit 1 ;;
+          esac
+          echo "target=${TARGET}" >> "$GITHUB_OUTPUT"
+          if [[ "${CONTENT_MODE}" == "assets" && -z "${RELEASE_ID}" ]]; then
+            RELEASE_ID="a-$(date -u +%Y%m%d-%H%M%S)-$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          fi
+          if [[ "${CONTENT_MODE}" == "assets" ]]; then
+            if [[ ! "${RELEASE_ID}" =~ ^a-[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$ ]]; then
+              echo "::error::An Assets build needs content-release-id like a-20261208-120000-abcdef (got '${RELEASE_ID}')."
+              exit 1
+            fi
+          else
+            if [[ ! "${RELEASE_ID}" =~ ^d-[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$ ]]; then
+              echo "::error::A data release needs content-release-id like d-20261208-120000-abcdef (got '${RELEASE_ID}')."
+              exit 1
+            fi
+            if [[ -n "${CONTENT_DATA_VERSION}" && ! "${CONTENT_DATA_VERSION}" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
+              echo "::error::content-data-version may hold letters, digits, '.', '_' and '-' only (got '${CONTENT_DATA_VERSION}')."
+              exit 1
+            fi
+          fi
+          # The native lanes read it from the environment (run_unity_player.sh).
+          echo "CONTENT_RELEASE_ID=${RELEASE_ID}" >> "$GITHUB_ENV"
+          PARAMS="-contentMode ${CONTENT_MODE} -contentReleaseId ${RELEASE_ID}"
+          [[ "${CONTENT_EMBED}" != "true" ]] || PARAMS="${PARAMS} -contentEmbed"
+          [[ "${CONTENT_MODE}" != "data" || -z "${CONTENT_DATA_VERSION}" ]] || PARAMS="${PARAMS} -contentDataVersion ${CONTENT_DATA_VERSION}"
+          # Stale output of an earlier run on a self-hosted runner would be uploaded again.
+          rm -rf "${PROJECT}/ServerData" "${PROJECT}/ContentBaseline"
+          # Remote Assets: an Addressables content update against a published version (its state and
+          # bundles, public URLs only), so unchanged assets keep its bundles whatever OS built either.
+          # The path is relative to the project, Unity's working directory on every lane.
+          if [[ "${CONTENT_MODE}" == "assets" && "${CONTENT_EMBED:-}" != "true" && -n "${TARGETS:-}" && "${BASELINE:-latest}" != "none" ]]; then
+            if [[ -z "${CPROJECT:-}" ]]; then
+              echo "::warning::Assets baseline needs content-project; building in full."
+            else
+              PY=python3; command -v python3 >/dev/null 2>&1 || PY=python
+              OUT="$(mktemp)"
+              # The project's asset schema (RemoteContentConfig.asset), so 'latest' never picks another schema's version.
+              SCHEMA_ARGS=()
+              SCHEMA_FILE="$(find "${PROJECT}/Assets" -name 'RemoteContentConfig.asset' -print -quit 2>/dev/null || true)"
+              SCHEMA="$([[ -z "${SCHEMA_FILE}" ]] || sed -n 's/^  assetSchema: *\([0-9][0-9]*\).*/\1/p' "${SCHEMA_FILE}" | head -n1)"
+              [[ -z "${SCHEMA}" ]] || SCHEMA_ARGS=(--asset-schema "${SCHEMA}")
+              "${PY}" .toolkit/scripts/content/publish_content.py fetch-baseline \
+                --root "${PROJECT}/ServerData" --project "${CPROJECT}" --platform "${CONTENT_BUILD_TARGET}" \
+                --baseline "${BASELINE:-latest}" --env "${BASELINE_ENV:-prod}" --unity-version "${UNITY_VER:-}" \
+                ${SCHEMA_ARGS[@]+"${SCHEMA_ARGS[@]}"} \
+                --state-out "${PROJECT}/ContentBaseline/addressables_content_state.bin" \
+                --targets "${TARGETS}" --github-output "${OUT}"
+              BASE_VERSION="$(sed -n 's/^version=//p' "${OUT}")"
+              if [[ -n "${BASE_VERSION}" ]]; then
+                PARAMS="${PARAMS} -contentState ContentBaseline/addressables_content_state.bin"
+                echo "CONTENT_STATE=ContentBaseline/addressables_content_state.bin" >> "$GITHUB_ENV"
+                echo "- Assets ${CONTENT_BUILD_TARGET}: content update against ${BASE_VERSION}" >> "$GITHUB_STEP_SUMMARY"
+              fi
+            fi
+          fi
+          echo "params=${PARAMS}" >> "$GITHUB_OUTPUT"
+
       # ── Step 7a: Build Addressables pre-step (docker lane) ────────────────
       # Runs when build-addressables=true AND this is NOT the Addressables platform job itself.
       # Uses game-ci/unity-builder to spin up the Unity container and call the build method.
       - name: Build Addressables pre-step (docker)
         id: addressables-pre-docker
-        if: ${{ inputs.build-addressables == true && inputs.platform != 'Addressables' && inputs.build-engine == 'docker' && runner.os != 'Windows' && steps.ios-guard.outputs.blocked != 'true' }}
+        if: ${{ (inputs.build-addressables == true || env.CONTENT_EMBED == 'true') && inputs.platform != 'Addressables' && inputs.build-engine == 'docker' && runner.os != 'Windows' && steps.ios-guard.outputs.blocked != 'true' }}
         uses: game-ci/unity-builder@v5
         env:
           UNITY_LICENSE:  ${{ secrets.UNITY_LICENSE }}
@@ -1014,8 +1279,9 @@ jobs:
         with:
           projectPath: ${{ inputs.project-path }}
           unityVersion: ${{ inputs.unity-version }}
-          targetPlatform: StandaloneLinux64
+          targetPlatform: ${{ steps.content-prep.outputs.target || 'StandaloneLinux64' }}
           buildMethod: ${{ steps.build-package.outputs.addressables-method || 'AddressableBuilder.Build' }}
+          customParameters: ${{ steps.content-prep.outputs.params }}
           allowDirtyBuild: true
 
       # A cancelled run can leave its Unity running with the project open, and
@@ -1034,7 +1300,7 @@ jobs:
       # Best-effort; uses bash (Git Bash on Windows, native on macOS).
       - name: Build Addressables pre-step (self-hosted)
         id: addressables-pre-selfhosted
-        if: ${{ inputs.build-addressables == true && inputs.platform != 'Addressables' && inputs.build-engine == 'local' && steps.ios-guard.outputs.blocked != 'true' }}
+        if: ${{ (inputs.build-addressables == true || env.CONTENT_EMBED == 'true') && inputs.platform != 'Addressables' && inputs.build-engine == 'local' && steps.ios-guard.outputs.blocked != 'true' }}
         shell: bash
         env:
           # The editor Unity preflight resolved for this job (Step 4b).
@@ -1175,8 +1441,9 @@ jobs:
         with:
           projectPath: ${{ inputs.project-path }}
           unityVersion: ${{ inputs.unity-version }}
-          targetPlatform: StandaloneLinux64
+          targetPlatform: ${{ steps.content-prep.outputs.target || 'StandaloneLinux64' }}
           buildMethod: ${{ steps.build-package.outputs.addressables-method || 'AddressableBuilder.Build' }}
+          customParameters: ${{ steps.content-prep.outputs.params }}
           allowDirtyBuild: true
 
       # ── Step 9b2: Build with Docker (Windows, native docker run) ───────────
@@ -1273,7 +1540,9 @@ jobs:
           Write-Host "Docker shm size: $shmSize"
 
           # Inside the container: activate Unity the way game-ci does for Unity
-          # Personal, then build with run_unity_player.sh, like every native
+          # Personal, build embedded Assets first when CONTENT_MODE is set (the
+          # same -content* arguments as every lane), then build with
+          # run_unity_player.sh, like every native
           # lane: scripts/build/docker_windows_container.sh, from the toolkit
           # checkout in the mounted workspace. Never echoes secret values.
 
@@ -1290,6 +1559,8 @@ jobs:
             -e UNITY_LICENSE -e UNITY_EMAIL -e UNITY_PASSWORD `
             -e "BUILD_METHOD=$buildMethod" `
             -e "PLATFORM=$platform" -e "ANDROID_EXPORT_TYPE=${{ inputs.android-export-type }}" `
+            -e CONTENT_MODE -e CONTENT_EMBED -e CONTENT_RELEASE_ID -e CONTENT_DATA_VERSION -e CONTENT_BUILD_TARGET -e CONTENT_STATE `
+            -e "ADDR_METHOD=${{ steps.build-package.outputs.addressables-method || 'AddressableBuilder.Build' }}" `
             -e ANDROID_KEYSTORE_PASS -e ANDROID_KEY_PASS -e BUILD_NUMBER -e APP_VERSION -e BUILD_PROFILE `
             -w /project `
             $image `
@@ -1587,6 +1858,67 @@ jobs:
           retention-days: ${{ inputs.artifact-retention-days }}
           compression-level: 6
 
+      # ── Step 11a-content: Upload remote content ───────────────────────────
+      # ServerData/ holds {project}/{platform}/bundles and assets/<release id>/
+      # (assets-build.json) or data/<release id>/ (data-build.json);
+      # publish-content.yml uploads it to the storages under a version.
+      #
+      # content-publish false uploads nothing. A failed upload (e.g. the Actions
+      # artifact storage quota) never stops the build: the app still gets signed,
+      # exported and delivered; publish-content.yml reports the missing content.
+      - name: Upload remote content
+        id: content-upload
+        if: ${{ env.CONTENT_MODE != '' && inputs.content-publish && inputs.content-transfer == 'artifact' && steps.ios-guard.outputs.blocked != 'true' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          # A data release gets its own name: one run may build a platform's Assets and its data.
+          name: remote-content-${{ env.CONTENT_BUILD_TARGET }}${{ env.CONTENT_MODE == 'data' && '-data' || '' }}
+          path: ${{ inputs.project-path }}/ServerData/
+          if-no-files-found: error
+          retention-days: ${{ inputs.artifact-retention-days }}
+          compression-level: 0
+
+      # content-transfer direct: no artifact. Bundles go to their final place on
+      # every storage, the rest of the build to _staging/<release id>/<platform>/;
+      # publish-content.yml (transfer: direct) numbers and publishes it.
+      - name: Stage remote content
+        id: content-stage
+        if: ${{ env.CONTENT_MODE != '' && inputs.content-publish && inputs.content-transfer == 'direct' && steps.ios-guard.outputs.blocked != 'true' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          PROJECT:                     ${{ inputs.project-path }}
+          TARGETS:                     ${{ inputs.content-targets }}
+          STORAGES:                    ${{ inputs.content-storages }}
+          CONTENT_STORAGE_CREDENTIALS: ${{ secrets.CONTENT_STORAGE_CREDENTIALS }}
+        run: |
+          set -Eeuo pipefail
+          if [[ -z "${TARGETS:-}" ]]; then
+            echo "::error::content-transfer direct needs content-targets (the CONTENT_TARGETS storage list)."
+            exit 1
+          fi
+          if [[ -z "${CONTENT_STORAGE_CREDENTIALS:-}" ]]; then
+            echo "::error::content-transfer direct needs the CONTENT_STORAGE_CREDENTIALS secret passed to the pipeline."
+            exit 1
+          fi
+          PY=python3; command -v python3 >/dev/null 2>&1 || PY=python
+          "${PY}" .toolkit/scripts/content/publish_content.py stage \
+            --root "${PROJECT:-.}/ServerData" --release-id "${CONTENT_RELEASE_ID:-}" \
+            --targets "${TARGETS}" --only "${STORAGES:-}"
+
+      - name: Report remote content upload
+        if: ${{ steps.content-upload.outcome == 'failure' || steps.content-stage.outcome == 'failure' }}
+        shell: bash
+        env:
+          PLATFORM: ${{ env.CONTENT_BUILD_TARGET }}
+        run: |
+          set -Eeuo pipefail
+          MSG="Remote content for ${PLATFORM} was not uploaded. The build continues; Publish content reports the missing platform."
+          echo "::warning::${MSG}"
+          echo "> [!WARNING]" >> "${GITHUB_STEP_SUMMARY}"
+          echo "> ${MSG}" >> "${GITHUB_STEP_SUMMARY}"
+
       # ── Step 11a-ios: Sign & Export IPA (iOS release only) ────────────────
       # Folded into the platform build so that non-iOS builds have no
       # signing job node in the Actions graph. The Xcode project is already
@@ -1621,6 +1953,30 @@ jobs:
             echo "deployment-target=${TARGET}" >> "${GITHUB_OUTPUT}"
           fi
 
+      # Firebase tester devices: register them and regenerate the profile that lacks one, so this
+      # build installs on every device a tester registered (docs/IOS_SIGNING.md). On failure the
+      # build signs with the secret profile, as without the input.
+      - name: iOS — Setup Fastlane (devices)
+        if: ${{ inputs.ios-sync-firebase-devices && inputs.sign-ios && inputs.platform == 'iOS' && inputs.build-delivery == 'firebase' && steps.ios-guard.outputs.blocked != 'true' }}
+        continue-on-error: true
+        uses: ./.toolkit/.github/actions/setup-fastlane
+
+      - name: iOS — Sync Firebase tester devices
+        id: ios-devices
+        if: ${{ inputs.ios-sync-firebase-devices && inputs.sign-ios && inputs.platform == 'iOS' && inputs.build-delivery == 'firebase' && steps.ios-guard.outputs.blocked != 'true' }}
+        continue-on-error: true
+        timeout-minutes: 15
+        shell: bash
+        env:
+          TOOLKIT_DIR:                     .toolkit
+          FIREBASE_APP_ID:                 ${{ vars.FIREBASE_APP_ID_IOS }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          FIREBASE_SERVICE_ACCOUNT_JSON:   ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          APP_STORE_CONNECT_KEY_ID:        ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID:     ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY:   ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: bash .toolkit/scripts/ios/sync_firebase_devices.sh
+
       # The player was built with the project's own PlayerSettings, which may
       # carry no team and automatic signing. Team, bundle ID and profile come
       # from the provisioning profile itself and are written into the app
@@ -1630,9 +1986,11 @@ jobs:
         if: ${{ inputs.sign-ios && inputs.platform == 'iOS' && steps.ios-guard.outputs.blocked != 'true' }}
         shell: bash
         env:
-          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          # The profile "Sync Firebase tester devices" regenerated, else the secret one.
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ env.IOS_SYNCED_PROFILE_BASE64 || secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
           PROJECT_DIR:   ${{ steps.ios-find-project.outputs.project-dir }}
-          EXPORT_METHOD: ${{ inputs.ios-export-method }}
+          # ad-hoc when "Sync Firebase tester devices" turned an app-store secret into an ad-hoc profile.
+          EXPORT_METHOD: ${{ env.IOS_SYNCED_EXPORT_METHOD || inputs.ios-export-method }}
         run: |
           set -Eeuo pipefail
           python3 .toolkit/scripts/ios/configure_xcode_signing.py \
@@ -1648,9 +2006,9 @@ jobs:
         with:
           ios-distribution-certificate-base64: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_BASE64 }}
           ios-distribution-certificate-password: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
-          ios-provisioning-profile-base64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          ios-provisioning-profile-base64: ${{ env.IOS_SYNCED_PROFILE_BASE64 || secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
           # Empty (a signed development build): the method the profile allows.
-          export-method: ${{ inputs.ios-export-method || steps.ios-xcode-signing.outputs.export-method }}
+          export-method: ${{ env.IOS_SYNCED_EXPORT_METHOD || inputs.ios-export-method || steps.ios-xcode-signing.outputs.export-method }}
           bundle-identifier: ${{ steps.ios-xcode-signing.outputs.bundle-identifier }}
           development-team: ${{ steps.ios-xcode-signing.outputs.development-team }}
 
@@ -1693,6 +2051,10 @@ jobs:
             --runner          "${RUNNER_OS:-macOS}/${RUNNER_ARCH:-unknown}" \
             > /dev/null
           echo "dir=${MANIFEST_DIR}" >> "${GITHUB_OUTPUT}"
+          # The signed IPA is what the leg ships: its size, not the Xcode project's, goes to the report.
+          SIZE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("artifactSizeBytes") or "")' \
+            "${MANIFEST_DIR}/artifact-manifest.json" 2>/dev/null || true)"
+          echo "size-bytes=${SIZE}" >> "${GITHUB_OUTPUT}"
 
       - name: iOS — Upload IPA artifact manifest
         if: ${{ inputs.sign-ios && inputs.platform == 'iOS' && steps.ios-guard.outputs.blocked != 'true' }}
@@ -1794,6 +2156,34 @@ jobs:
           firebase-tester-groups: ${{ vars.FIREBASE_TESTER_GROUPS }}
           android-package-name:   ${{ vars.ANDROID_PACKAGE_NAME }}
           ios-app-id:             ${{ vars.IOS_APP_ID }}
+
+      # ── Step 11a': Crashlytics symbols ────────────────────────────────────
+      # Unity writes *.symbols.zip next to the APK/AAB, but with firebase
+      # storage the build folder is never uploaded as an artifact, so the
+      # symbols exist only on this runner. Upload them here, after delivery,
+      # so Crashlytics can name IL2CPP, Burst and Unity frames in native
+      # crashes. Never fails the build: a crash report without names is still
+      # a crash report.
+      - name: Set up Node for the Firebase CLI
+        if: ${{ always() && inputs.crashlytics-symbols && inputs.platform == 'Android' && steps.manifest.outputs.artifact-path != '' }}
+        continue-on-error: true
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Upload Crashlytics symbols
+        id: crashlytics-symbols
+        if: ${{ always() && inputs.crashlytics-symbols && inputs.platform == 'Android' && steps.manifest.outputs.artifact-path != '' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          ARTIFACT_PATH:                 ${{ steps.manifest.outputs.artifact-path }}
+          FIREBASE_APP_ID:               ${{ vars.FIREBASE_APP_ID_ANDROID }}
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          FIREBASE_TOOLS_VERSION:        ${{ vars.FIREBASE_TOOLS_VERSION || '15.39.0' }}
+          ANDROID_PACKAGE_NAME:          ${{ vars.ANDROID_PACKAGE_NAME }}
+        run: |
+          python3 .toolkit/scripts/android/upload_crashlytics_symbols.py --artifact "${ARTIFACT_PATH}"
 
       # ── Step 11b: Surface what the log says ────────────────────────────────
       # A failed Unity build used to say "Process completed with exit code 1"
@@ -1903,14 +2293,19 @@ jobs:
           CONFIGURATION:               ${{ inputs.configuration }}
           ENVIRONMENT:                 ${{ inputs.environment }}
           BLOCKED:                     ${{ steps.ios-guard.outputs.blocked }}
+          # 'failure' when any step before this one failed (continue-on-error steps
+          # do not count): a Unity build followed by a failed IPA export is a failure.
+          JOB_STATUS:                  ${{ job.status }}
           OUTCOME_DOCKER:              ${{ steps.build-docker.outcome }}
           OUTCOME_ADDRESSABLES_DOCKER: ${{ steps.build-addressables-docker.outcome }}
           OUTCOME_DOCKER_WINDOWS:      ${{ steps.build-docker-windows.outcome }}
           OUTCOME_WINDOWS:             ${{ steps.build-windows.outcome }}
           OUTCOME_MACOS:               ${{ steps.build-macos.outcome }}
-          ARTIFACT_TYPE:               ${{ steps.artifact-type.outputs.artifact-type }}
-          ARTIFACT_NAME:               ${{ steps.artifact-type.outputs.artifact-name }}
-          ARTIFACT_SIZE_BYTES:         ${{ steps.manifest.outputs.artifact-size-bytes }}
+          # iOS signed and exported: the leg ships the IPA, not the unsigned Xcode project
+          # Unity wrote (3.4 GB "Xcode project (unsigned)" on Discord for a 332 MB signed IPA).
+          ARTIFACT_TYPE:               ${{ steps.ios-ipa-manifest.outcome == 'success' && 'IPA' || steps.artifact-type.outputs.artifact-type }}
+          ARTIFACT_NAME:               ${{ steps.ios-ipa-manifest.outcome == 'success' && inputs.ipa-artifact-name || steps.artifact-type.outputs.artifact-name }}
+          ARTIFACT_SIZE_BYTES:         ${{ steps.ios-ipa-manifest.outputs.size-bytes || steps.manifest.outputs.artifact-size-bytes }}
           ARTIFACT_ID:                 ${{ steps.upload.outputs.artifact-id }}
           UNITY_VERSION_USED:          ${{ steps.unity-preflight.outputs.unity_version || inputs.unity-version }}
           ERROR_COUNT:                 ${{ steps.unity-log.outputs.error-count }}
@@ -1919,6 +2314,8 @@ jobs:
           LOG_FOUND:                   ${{ steps.unity-log.outputs.log-found }}
           DOWNLOAD_URL:                ${{ steps.publish.outputs.download-url }}
           DIRECT_URL:                  ${{ steps.publish.outputs.direct-url }}
+          CRASHLYTICS_URL:             ${{ steps.crashlytics-symbols.outputs.crashlytics-url }}
+          SYMBOLS_UPLOADED:            ${{ steps.crashlytics-symbols.outputs.symbols-uploaded }}
           # BUILD_DURATION comes from "Compute build duration" via GITHUB_ENV.
         run: |
           SCRIPT=.toolkit/scripts/build/write_build_result.py

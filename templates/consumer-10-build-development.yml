@@ -56,11 +56,12 @@ on:
         type: choice
         options: ['EditMode', 'PlayMode', 'All']
 
-      build-addressables:
-        description: "CONTENT · Run the Addressable build before the player build"
+      content:
+        description: "CONTENT · Addressables = build them before the player; Embed Assets = build the current remote-content Assets and embed them in the player (RemoteContentConfig); + publish = then publish them as an Assets version (CONTENT_TARGETS)"
         required: false
-        default: false
-        type: boolean
+        default: 'None'
+        type: choice
+        options: ['None', 'Addressables', 'Embed Assets', 'Embed Assets + publish']
 
       unity-version:
         description: "UNITY · Unity version override (blank = ProjectVersion.txt)"
@@ -123,15 +124,25 @@ concurrency:
 jobs:
   build:
     name: Dev
-    uses: Cuvara/unity-build-workflows/.github/workflows/unity-pipeline.yml@v7
+    uses: Cuvara/unity-build-workflows/.github/workflows/unity-pipeline.yml@v9
     secrets: inherit
     with:
       project-path: '.'
-      toolkit-ref: 'v7'
+      toolkit-ref: 'v9'
       build-type: development
       platform: ${{ inputs.platform }}
       environment: ${{ inputs.environment }}
-      build-addressables: ${{ inputs.build-addressables }}
+      build-addressables: ${{ inputs.content == 'Addressables' }}
+      embed-assets: ${{ startsWith(inputs.content, 'Embed Assets') }}
+      # Upload the embedded Assets for publishing only when they will be published.
+      # The default transfer is a GitHub artifact (Actions storage quota). To skip it, add
+      # content-transfer: direct, content-targets: vars.CONTENT_TARGETS and a content-release-id
+      # shared by every platform, pass CONTENT_STORAGE_CREDENTIALS, and call publish-content.yml
+      # with transfer: direct, release-id and staged-platforms (docs/REMOTE_CONTENT.md#transfer).
+      content-publish: ${{ inputs.content == 'Embed Assets + publish' }}
+      # iOS on Firebase: register the testers' devices and regenerate the ad-hoc profile before
+      # signing, so nobody adds UDIDs by hand (ASC key role Admin; docs/IOS_SIGNING.md).
+      ios-sync-firebase-devices: true
       run-tests: ${{ inputs.run-tests }}
       test-mode: ${{ inputs.test-mode }}
       unity-version: ${{ inputs.unity-version }}
@@ -140,3 +151,22 @@ jobs:
       runner-type: ${{ inputs.runner-type != 'auto' && inputs.runner-type || '' }}
       build-engine: ${{ inputs.build-engine != 'auto' && inputs.build-engine || '' }}
       runner-labels: ${{ inputs.runner-labels }}
+
+  # Remote content: the Assets every player of this run embeds, published as one Assets version
+  # ({assetSchema}.{n}, one number for every platform) so the hub can serve them. Runs only when
+  # every build succeeded. Serving is chosen in the hub, never here.
+  publish-assets:
+    name: Publish Assets
+    needs: build
+    if: ${{ inputs.content == 'Embed Assets + publish' }}
+    uses: Cuvara/unity-build-workflows/.github/workflows/publish-content.yml@v9
+    with:
+      targets: ${{ vars.CONTENT_TARGETS }}
+      hub-url: ${{ vars.HUB_CONTENT_REGISTER_URL }}
+      notes: ${{ format('development build {0}', github.run_number) }}
+      toolkit-repo: 'Cuvara/unity-build-workflows'
+      # Same ref as `uses:` above: the workflow and the script it runs come from one release.
+      toolkit-ref: 'v9'
+    secrets:
+      CONTENT_STORAGE_CREDENTIALS: ${{ secrets.CONTENT_STORAGE_CREDENTIALS }}
+      HUB_TOKEN: ${{ secrets.HUB_TOKEN }}

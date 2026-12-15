@@ -248,15 +248,25 @@ class TestResolver:
         assert out["platform-thread-ids"].splitlines() == [
             f"Android={ANDROID_THREAD}", f"iOS={IOS_THREAD}"]
 
-    def test_environment_platform_wins(self):
+    def test_generic_platform_wins_over_legacy_environment_platform(self):
         out = resolve("development", {
             "DISCORD_THREAD_ID_ANDROID": "999999999999999999",
             "DISCORD_THREAD_ID_DEVELOPMENT_ANDROID": ANDROID_THREAD})
-        assert out["platform-thread-ids"] == f"Android={ANDROID_THREAD}"
+        assert out["platform-thread-ids"] == "Android=999999999999999999"
 
     def test_environment_platform_ignored_for_other_environment(self):
         out = resolve("production", {"DISCORD_THREAD_ID_DEVELOPMENT_ANDROID": ANDROID_THREAD})
         assert out["platform-thread-ids"] == ""
+
+    @pytest.mark.parametrize("environment", ["development", "staging", "production"])
+    def test_environment_generic_routes_override_both_legacy_platforms(self, environment):
+        out = resolve(environment, {
+            "DISCORD_THREAD_ID_ANDROID": ANDROID_THREAD,
+            "DISCORD_THREAD_ID_IOS": IOS_THREAD,
+            f"DISCORD_THREAD_ID_{environment.upper()}_ANDROID": "999999999999999999",
+            f"DISCORD_THREAD_ID_{environment.upper()}_IOS": "888888888888888888"})
+        assert out["platform-thread-ids"].splitlines() == [
+            f"Android={ANDROID_THREAD}", f"iOS={IOS_THREAD}"]
 
     def test_environment_default_wins_over_global(self):
         out = resolve("production", {"DISCORD_THREAD_ID": DEFAULT_THREAD,
@@ -339,6 +349,7 @@ class TestConfigFile:
 def test_pipeline_resolves_threads_in_resolve_config():
     wf = yaml.safe_load(PIPELINE.read_text(encoding="utf-8"))
     resolve_job = wf["jobs"]["resolve-config"]
+    assert resolve_job["environment"] == "${{ needs.select-environment.outputs.name }}"
     step = next(s for s in resolve_job["steps"] if s.get("id") == "discord")
     assert step["env"]["VARS_JSON"] == "${{ toJSON(vars) }}"
     assert "--config" in step["run"]
