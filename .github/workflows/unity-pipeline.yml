@@ -246,6 +246,19 @@ on:
         default: ''
         type: string
 
+      build-env:
+        description: |
+          Extra environment variables for the Unity player build (also the
+          Addressables build): newline-separated KEY=VALUE lines. Blank lines
+          and lines starting with # are ignored. Single-line values only; GITHUB_*,
+          RUNNER_*, ACTIONS_*, INPUT_* and the names the toolkit sets itself are
+          rejected. Values are NOT secret: they appear in workflow logs and in
+          the workflow file. Use repository secrets for secrets. See
+          docs/BUILD_ENV.md.
+        required: false
+        default: ''
+        type: string
+
     secrets:
       # iOS production signing runs in this lane now (stage 03b), so the
       # distribution credentials belong here. Optional: a pipeline that never
@@ -1252,6 +1265,7 @@ jobs:
       runner-windows-label:    ${{ needs.resolve-config.outputs.runner-windows-label }}
       runner-macos-label:      ${{ needs.resolve-config.outputs.runner-macos-label }}
       runner-linux-label:      ${{ needs.resolve-config.outputs.runner-linux-label }}
+      build-env:               ${{ inputs.build-env }}
     secrets:
       UNITY_LICENSE:  ${{ secrets.UNITY_LICENSE }}
       UNITY_EMAIL:    ${{ secrets.UNITY_EMAIL }}
@@ -1342,6 +1356,7 @@ jobs:
       ipa-artifact-name:       ${{ matrix.platform == 'iOS' && needs.resolve-config.outputs.ipa-artifact-name || '' }}
       # Environment-scoped signing secrets; empty when BUILD_ENVIRONMENT_SECRETS=false or for PRs.
       secrets-environment:     ${{ needs.resolve-config.outputs.secrets-environment }}
+      build-env:               ${{ inputs.build-env }}
     secrets:
       UNITY_LICENSE:  ${{ secrets.UNITY_LICENSE }}
       UNITY_EMAIL:    ${{ secrets.UNITY_EMAIL }}
