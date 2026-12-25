@@ -10,6 +10,13 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
 
 ## [Unreleased]
 
+### Fixed
+
+- Toolkit CI (`.github/workflows/ci.yml`) now runs on pushes to and pull requests into
+  `release/**` branches (for example `release/v7`). Before, only `release-*` matched, so a PR
+  into a `release/vN` maintenance line got no automatic CI run and had to be started by
+  `workflow_dispatch`.
+
 ## [7.5.0] — 2026-12-25
 
 ### Added
