@@ -12,6 +12,20 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
 
 ### Added
 
+- **`build-env` input: extra environment variables for the Unity build.**
+  `unity-pipeline.yml` and `reusable-build-platform.yml` take an optional
+  `build-env` string (default empty, so existing callers are unchanged):
+  newline-separated `NAME=VALUE` lines, `#` comments and blank lines ignored.
+  `scripts/build/export_build_env.py` validates it (single-line values, unique
+  valid names, no `GITHUB_*` / `RUNNER_*` / `ACTIONS_*` / `INPUT_*` and no
+  toolkit- or credential-owned names) and never prints a value. The new
+  `Export build env` step delivers the variables to every lane: `$GITHUB_ENV`
+  for the native lanes, `docker run --env-file` for the Windows docker lane, and
+  a workspace file read by the new `BuildEnvironmentLoader` (`[InitializeOnLoad]`,
+  batch mode only) in `com.company.build-pipeline` for the game-ci lanes, whose
+  container only receives a fixed list of names. `Remove build env file` deletes
+  the file after the job. Values are not secret. See `docs/BUILD_ENV.md`.
+
 - **Release / iOS can promote a build that is already on App Store Connect.**
   With `ARTIFACT_STORAGE=firebase`, Build / Release uploads the IPA straight to
   TestFlight and leaves no GitHub artifact, which made `pipeline-ios-release.yml`
@@ -40,6 +54,11 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
   unset GitHub secret arrives as "") into `issuer_id: nil` and logs which kind
   of key it uses. The issuer inputs of `ios-testflight` and
   `ios-asc-submit-review` are optional. See `docs/IOS_SIGNING.md` § Step 3.
+
+### Fixed
+
+- `workflow_dispatch` with `platform: None` no longer fails in Select Environment
+  with `Unknown platform None`; it runs tests and validation only, no player build.
 
 ## [7.0.1] — 2026-10-08
 

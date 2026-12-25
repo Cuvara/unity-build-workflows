@@ -283,4 +283,5 @@ generic name at repository level to apply one value to every PR.
 - [GITHUB_ENVIRONMENTS.md](GITHUB_ENVIRONMENTS.md): environments, protection rules, environment secrets
 - [MIGRATING_TO_ENVIRONMENT_SECRETS.md](MIGRATING_TO_ENVIRONMENT_SECRETS.md): the same move for signing secrets
 - [BRANCH_FLOW_CONTRACT.md](BRANCH_FLOW_CONTRACT.md): the resolver's outputs
+- [BUILD_ENV.md](BUILD_ENV.md): the `build-env` input, which passes extra variables to the Unity build itself (these pages cover variables that configure the pipeline)
 - [VERSIONING.md](VERSIONING.md): build number and offsets
