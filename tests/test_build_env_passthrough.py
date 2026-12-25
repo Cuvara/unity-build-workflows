@@ -186,11 +186,35 @@ class TestRejected:
         "BUILD_TARGET", "BUILD_PATH", "BUILD_NAME", "BUILD_OUTPUT_DIR", "PLATFORM",
         "CUSTOM_PARAMETERS", "PROJECT_PATH", "ANDROID_EXPORT_TYPE", "ANDROID_APP_BUNDLE",
         "ANDROID_KEYSTORE_PASS", "ANDROID_KEY_PASS", "ANDROID_KEYSTORE_BASE64",
-        "ANDROID_KEYALIAS_PASS", "TOOLKIT_BUILD_ENV_FILE",
-        "github_token", "Path",
+        "ANDROID_KEYALIAS_PASS", "TOOLKIT_BUILD_ENV_FILE", "NODE_OPTIONS",
+        "github_token", "Path", "node_options",
     ])
     def test_reserved_name(self, tmp_path, name):
         self.assert_rejected(tmp_path, "OK=1\n%s=%s\n" % (name, SECRET_VALUE), 2, "reserved")
+
+    @pytest.mark.parametrize("template", [
+        "FOO = %s",
+        "FOO =%s",
+        "FOO= %s",
+        "FOO\t=\t%s",
+    ])
+    def test_whitespace_around_equals_names_the_fix(self, tmp_path, template):
+        combined = self.assert_rejected(
+            tmp_path, "OK=1\n" + template % SECRET_VALUE + "\n", 2,
+            "whitespace around '='", "NAME=VALUE", "without spaces")
+        # The name is a valid identifier once stripped, so it may be shown.
+        assert "'FOO'" in combined
+        assert "invalid variable name" not in combined
+
+    def test_whitespace_around_equals_hides_a_name_that_is_not_an_identifier(self, tmp_path):
+        combined = self.assert_rejected(
+            tmp_path, "%s = x\n" % SECRET_VALUE, 1, "whitespace around '='", "without spaces")
+        assert SECRET_VALUE not in combined
+
+    def test_whitespace_inside_the_value_is_still_accepted(self, tmp_path):
+        result, p = run_script(tmp_path, "FOO=a b =c\n")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert read_lines(p["env_file"]) == ["FOO=a b =c"]
 
     def test_every_bad_line_is_reported(self, tmp_path):
         result, _ = run_script(tmp_path, "PATH=x\nGOOD=1\n1BAD=y\nnoequals\n")
@@ -295,6 +319,26 @@ class TestWorkflowContract:
                       "Build with local Unity (macOS)"):
             assert export < order.index(build), build
 
+    def test_python_is_ensured_for_any_engine_when_build_env_is_set(self):
+        # The Windows docker lane (build-engine docker, self-hosted Windows) runs
+        # export_build_env.py with no other python3: the Microsoft Store placeholder.
+        doc = load("reusable-build-platform.yml")
+        condition = step_named(doc, "Ensure Python (self-hosted)")["if"]
+        assert "inputs.build-engine == 'local'" in condition, "the local lane keeps its behaviour"
+        assert "inputs.build-env != ''" in condition
+        assert "runner.os == 'Windows'" in condition
+        assert "runner.os == 'macOS'" in condition
+        assert "ios-guard.outputs.blocked != 'true'" in condition
+        # The two engine/env terms are alternatives, not both required.
+        assert "(inputs.build-engine == 'local' || inputs.build-env != '')" in condition
+
+    def test_export_step_comment_matches_the_python_step(self):
+        text = (WORKFLOWS / "reusable-build-platform.yml").read_text(encoding="utf-8")
+        anchor = text.index("- name: Export build env")
+        comment = text[text.rindex("# The caller's `build-env` input", 0, anchor):anchor]
+        assert "whatever the" in comment and "engine" in comment
+        assert "only has from that step on" not in comment
+
     def test_cleanup_step_always_runs_and_deletes_the_file(self):
         doc = load("reusable-build-platform.yml")
         step = step_named(doc, "Remove build env file")
@@ -345,3 +389,19 @@ class TestLoader:
         for line in source.splitlines():
             if "Debug.Log" in line:
                 assert "value" not in line, line
+
+    def test_loader_falls_back_to_the_workspace_file_when_the_pointer_is_missing(self):
+        # TOOLKIT_BUILD_ENV_FILE is a host path; inside a game-ci container it
+        # does not exist, and the file is only reachable through the workspace.
+        source = LOADER.read_text(encoding="utf-8")
+        body = source[source.index("static string ResolvePath"):]
+        assert "File.Exists(explicitPath)" in body, "the pointer must be checked before use"
+        assert "Path.Combine(workspace, DefaultFileName)" in body
+        assert body.index("File.Exists(explicitPath)") < body.index("Path.Combine(workspace, DefaultFileName)")
+        # The fallback is chosen only when the pointer file is absent, and it is
+        # reported by source name.
+        assert "out string source" in body
+        assert "source =" in body
+        # Never throws, batch mode only: unchanged by the fallback.
+        assert "catch (Exception" in source
+        assert "Application.isBatchMode" in source

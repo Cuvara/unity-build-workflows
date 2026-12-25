@@ -908,8 +908,11 @@ jobs:
       # have none (Windows: only the Microsoft Store placeholder). Find one by
       # running each candidate, install it per-user when missing, and put it —
       # plus a `python3` wrapper on Windows — on PATH for the following steps.
+      # Runs on a Windows/macOS runner for the local lane, and also for any engine
+      # when `build-env` is set: the Windows docker lane has no other python3, and
+      # "Export build env" below needs one.
       - name: Ensure Python (self-hosted)
-        if: ${{ inputs.build-engine == 'local' && (runner.os == 'Windows' || runner.os == 'macOS') && steps.ios-guard.outputs.blocked != 'true' }}
+        if: ${{ (inputs.build-engine == 'local' || inputs.build-env != '') && (runner.os == 'Windows' || runner.os == 'macOS') && steps.ios-guard.outputs.blocked != 'true' }}
         shell: bash
         run: bash .toolkit/scripts/common/ensure_python.sh
 
@@ -920,8 +923,10 @@ jobs:
       # container the toolkit cannot pass variables to (the file sits in the
       # mounted workspace; BuildEnvironmentLoader reads it at editor load).
       # The input reaches the script through `env:`, never inline in `run:`.
-      # Placed after "Ensure Python (self-hosted)": the script needs python3, which
-      # a self-hosted runner only has from that step on.
+      # Placed after "Ensure Python (self-hosted)": the script needs python3. That
+      # step runs on Windows/macOS runners whenever build-env is set, whatever the
+      # engine, so python3 is ensured there. Linux runners (docker lane) already
+      # ship python3.
       # docs/BUILD_ENV.md
       - name: Export build env
         id: build-env

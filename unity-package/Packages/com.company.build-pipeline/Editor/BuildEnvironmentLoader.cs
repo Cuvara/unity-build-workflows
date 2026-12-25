@@ -18,6 +18,10 @@ namespace Company.BuildPipeline.Editor
     /// this class changes nothing, because a variable that is already set is never
     /// overwritten.
     ///
+    /// The file is TOOLKIT_BUILD_ENV_FILE when that path exists, otherwise
+    /// ${GITHUB_WORKSPACE}/.toolkit-build-env (the host path is not visible
+    /// inside a container).
+    ///
     /// Batch mode only: an interactive editor never reads the file. Values are
     /// never logged, only names. Never throws: a build must not fail because
     /// this convenience could not read a file.
@@ -48,9 +52,12 @@ namespace Company.BuildPipeline.Editor
 
         static void Load()
         {
-            var path = ResolvePath();
-            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            var path = ResolvePath(out var source);
+            if (string.IsNullOrEmpty(path))
                 return;
+
+            // The source is a variable name or a fixed file name, never file content.
+            Debug.Log($"{LogPrefix} reading the build env file from {source}");
 
             var applied = new List<string>();
             var kept = new List<string>();
@@ -84,14 +91,36 @@ namespace Company.BuildPipeline.Editor
                 Debug.Log($"{LogPrefix} kept {kept.Count} variable(s) already set in the environment: {string.Join(", ", kept)}");
         }
 
-        static string ResolvePath()
+        /// <summary>
+        /// Picks the env file to read, or returns null when there is none.
+        /// TOOLKIT_BUILD_ENV_FILE wins when it points at a file that exists. It is
+        /// a path on the runner host, so inside a game-ci container it usually does
+        /// not exist; the loader then falls back to the default file in the mounted
+        /// workspace instead of loading nothing.
+        /// </summary>
+        static string ResolvePath(out string source)
         {
+            source = null;
+
             var explicitPath = Environment.GetEnvironmentVariable(FilePointerVariable);
-            if (!string.IsNullOrEmpty(explicitPath))
+            if (!string.IsNullOrEmpty(explicitPath) && File.Exists(explicitPath))
+            {
+                source = FilePointerVariable;
                 return explicitPath;
+            }
 
             var workspace = Environment.GetEnvironmentVariable(WorkspaceVariable);
-            return string.IsNullOrEmpty(workspace) ? null : Path.Combine(workspace, DefaultFileName);
+            if (string.IsNullOrEmpty(workspace))
+                return null;
+
+            var fallback = Path.Combine(workspace, DefaultFileName);
+            if (!File.Exists(fallback))
+                return null;
+
+            source = string.IsNullOrEmpty(explicitPath)
+                ? $"{WorkspaceVariable}/{DefaultFileName}"
+                : $"{WorkspaceVariable}/{DefaultFileName} ({FilePointerVariable} does not exist here)";
+            return fallback;
         }
     }
 }

@@ -56,6 +56,9 @@ RESERVED_PREFIXES = ("GITHUB_", "RUNNER_", "ACTIONS_", "INPUT_")
 RESERVED_NAMES = frozenset([
     "PATH",
     "HOME",
+    # Injects code into every node-based action or tool a later step starts
+    # (e.g. `--require` / `--import` run before the tool's own code).
+    "NODE_OPTIONS",
     "UNITY_LICENSE",
     "UNITY_EMAIL",
     "UNITY_PASSWORD",
@@ -110,6 +113,16 @@ def parse(text):
         if not sep:
             errors.append((number, "expected NAME=VALUE (a multiline value, or a "
                                    "line without '=', is not supported)"))
+            continue
+        if name[-1:].isspace() or value[:1].isspace():
+            # `FOO = bar`, `FOO =bar`, `FOO= bar`: a shell-style habit that would
+            # otherwise surface as a confusing "invalid variable name" or end up as
+            # a value with a leading space. The value is never echoed; the name is
+            # shown only when it is a valid identifier once the space is removed.
+            stripped = name.strip()
+            shown = " (variable '%s')" % stripped if NAME_RE.match(stripped) else ""
+            errors.append((number, "whitespace around '='%s; write NAME=VALUE "
+                                   "without spaces around '='" % shown))
             continue
         if not NAME_RE.match(name):
             errors.append((number, "invalid variable name; use letters, digits "

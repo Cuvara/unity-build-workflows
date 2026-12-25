@@ -26,6 +26,32 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
   container only receives a fixed list of names. `Remove build env file` deletes
   the file after the job. Values are not secret. See `docs/BUILD_ENV.md`.
 
+### Fixed
+
+- **`build-env`: `BuildEnvironmentLoader` falls back to the workspace file.** When
+  `TOOLKIT_BUILD_ENV_FILE` is set but that file does not exist (it is a runner
+  host path, absent inside the game-ci container), the loader now reads
+  `${GITHUB_WORKSPACE}/.toolkit-build-env` instead of loading nothing. It still
+  never throws, runs in batch mode only and never logs values; it logs the
+  source it used by name.
+- **`build-env`: python3 on self-hosted Windows/macOS docker lanes.**
+  `Ensure Python (self-hosted)` now also runs on Windows and macOS runners
+  whenever `build-env` is set, for any build engine, so `Export build env` no
+  longer meets the Microsoft Store `python3` placeholder on the Windows docker
+  lane. The local lane keeps its behaviour. The comment above the export step
+  no longer claims otherwise.
+
+### Changed
+
+- **`build-env`: clearer error for spaces around `=`.** A line such as
+  `FOO = bar`, `FOO =bar` or `FOO= bar` is rejected with
+  `whitespace around '='; write NAME=VALUE without spaces around '='` instead of
+  a generic invalid-name error or a value with a leading space. The value is
+  never shown; the name is shown only when it is a valid identifier.
+- **`build-env`: `NODE_OPTIONS` is reserved.** It injects code into every
+  node-based action or tool a later step starts, so it cannot be set through
+  `build-env`. See `docs/BUILD_ENV.md`.
+
 ## [7.4.0] — 2026-12-08
 
 ### Added
