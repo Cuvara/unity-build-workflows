@@ -1,4 +1,4 @@
-PASS: PR pending, CI pending
+PASS: https://github.com/Cuvara/unity-build-workflows/pull/425 (into release/v7), CI green (Toolkit CI run 51753626132, event pull_request on ca69a7c: Python tests 2750 passed, 5 skipped, 0 failed); develop forward-port https://github.com/Cuvara/unity-build-workflows/pull/426, CI green (run 51753726073: 2532 passed, 5 skipped, 0 failed)
 
 # Run report - s20-pins-ci-hardening / ubw (integration)
 
@@ -12,7 +12,7 @@ Change: 2ae30e0 `fix(workflows): run Toolkit CI on release/** branches` (+ merge
 ## Acceptance criteria
 | Task | Criterion | State | Evidence |
 |---|---|---|---|
-| ubw-ci-release-branches | PRs into release/** get CI | PASS (tree) | `.github/workflows/ci.yml:8-10`: push and pull_request `branches` include `'release/**'`. PyYAML parse: pull_request branches = `['main', 'develop', 'staging', 'release-*', 'release/**']`; glob match `release/v7` = True. CHANGELOG `[Unreleased]` / Fixed entry present. The PR's own CI run (see CI) is the live proof. |
+| ubw-ci-release-branches | PRs into release/** get CI | PASS | `.github/workflows/ci.yml:8-10`: push and pull_request `branches` include `'release/**'`. PyYAML parse: pull_request branches = `['main', 'develop', 'staging', 'release-*', 'release/**']`; glob match `release/v7` = True. CHANGELOG `[Unreleased]` / Fixed entry present. Live: PR #425 into release/v7 got Toolkit CI automatically (run 51753626132, event `pull_request`, no workflow_dispatch). |
 
 ## Checks
 ubw is not a run-checks.py registry repo (`run-checks: --repo <server|client|netcode|unitydots|uitoolkit|unityvfx|authoring> required`); the repo's two CI gates ran directly.
@@ -20,7 +20,7 @@ ubw is not a run-checks.py registry repo (`run-checks: --repo <server|client|net
 |---|---|---|---|
 | fast | `bash -n` over `scripts/` + `docker/` `*.sh` (CI gate) | PASS | 36 files, 0 failed |
 | fast | repo pytest (local Windows, `PYTHONUTF8=1`) | PASS with FAIL_AT_BASE | `cd tests && python -m pytest -q`: 2639 passed, 21 failed, 95 skipped in 880.99s |
-| external | ci.yml runs on the PR itself | see CI | `gh pr checks <pr> --watch` |
+| external | ci.yml runs on the PR itself | PASS | run 51753626132, event pull_request, success; Python tests 2750 passed, 5 skipped |
 
 ## Regressions
 - Full repo suite ran (all `tests/`): 2639 passed, 21 failed, 95 skipped.
@@ -54,18 +54,33 @@ Command: `factory-pipeline.py gate s20-pins-ci-hardening.plan.json`   Result: NO
 - Commands the gate printed: not printed - gate NOT READY plan-wide; push and PR commands built from the plan (deliver: pr, base release/v7).
 
 ## PR
-- URL: pending
+- URL: https://github.com/Cuvara/unity-build-workflows/pull/425
 - Title: fix(workflows): run Toolkit CI on release/** branches
 - Base: release/v7   Head: chore/mvp/s20-pins-ci-hardening
-- Second PR into develop (notes/ubw-develop.md): pending
+- Second PR into develop (notes/ubw-develop.md): https://github.com/Cuvara/unity-build-workflows/pull/426, head chore/mvp/s20-pins-ci-hardening-develop = 22cdcbd, `cherry-pick -x` of 2ae30e0 onto origin/develop bd8c8f7. ci.yml applied cleanly; CHANGELOG conflict resolved by adding the entry to develop's existing `[Unreleased] / Fixed` section.
 
 ## CI
-Command: `gh pr checks <pr> --watch`
+Command: `gh pr checks 425 --watch` (release/v7, run 51753626132 on ca69a7c)
 | Check | State | Link |
 |---|---|---|
-| pending | | |
+| Python tests | pass (4m12s; 2750 passed, 5 skipped, 0 failed) | https://github.com/Cuvara/unity-build-workflows/actions/runs/51753626132/job/159992026956 |
+| Shell syntax | pass | https://github.com/Cuvara/unity-build-workflows/actions/runs/51753626132/job/159992027036 |
+| Workflow lint | pass | https://github.com/Cuvara/unity-build-workflows/actions/runs/51753626132/job/159992027060 |
+| Pipeline invariants | pass | https://github.com/Cuvara/unity-build-workflows/actions/runs/51753626132/job/159992026807 |
+| CI Report | pass | https://github.com/Cuvara/unity-build-workflows/actions/runs/51753626132/job/159993834511 |
+| Auto-merge develop → main | skipped (not a develop push) | https://github.com/Cuvara/unity-build-workflows/actions/runs/51753626132/job/159993838343 |
 
-Final state: pending
+Command: `gh pr checks 426 --watch` (develop, run 51753726073 on 22cdcbd)
+| Check | State | Link |
+|---|---|---|
+| Python tests | pass (4m9s; 2532 passed, 5 skipped, 0 failed) | https://github.com/Cuvara/unity-build-workflows/actions/runs/51753726073/job/159992339414 |
+| Shell syntax | pass | https://github.com/Cuvara/unity-build-workflows/actions/runs/51753726073/job/159992339380 |
+| Workflow lint | pass | https://github.com/Cuvara/unity-build-workflows/actions/runs/51753726073/job/159992339382 |
+| Pipeline invariants | pass | https://github.com/Cuvara/unity-build-workflows/actions/runs/51753726073/job/159992339003 |
+| CI Report | pass | https://github.com/Cuvara/unity-build-workflows/actions/runs/51753726073/job/159994122101 |
+| Auto-merge develop → main | skipped (not a develop push) | https://github.com/Cuvara/unity-build-workflows/actions/runs/51753726073/job/159994124888 |
+
+Final state: green on both PRs. Neither PR is merged; the run lead merges.
 
 ## Cost
 - Sessions: 4 (task lead + implementer ci-release-triggers, review, task QA, integrator)
