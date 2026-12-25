@@ -10,6 +10,22 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
 
 ## [Unreleased]
 
+### Added
+
+- **`build-env` input: extra environment variables for the Unity build.**
+  `unity-pipeline.yml` and `reusable-build-platform.yml` take an optional
+  `build-env` string (default empty, so existing callers are unchanged):
+  newline-separated `NAME=VALUE` lines, `#` comments and blank lines ignored.
+  `scripts/build/export_build_env.py` validates it (single-line values, unique
+  valid names, no `GITHUB_*` / `RUNNER_*` / `ACTIONS_*` / `INPUT_*` and no
+  toolkit- or credential-owned names) and never prints a value. The new
+  `Export build env` step delivers the variables to every lane: `$GITHUB_ENV`
+  for the native lanes, `docker run --env-file` for the Windows docker lane, and
+  a workspace file read by the new `BuildEnvironmentLoader` (`[InitializeOnLoad]`,
+  batch mode only) in `com.company.build-pipeline` for the game-ci lanes, whose
+  container only receives a fixed list of names. `Remove build env file` deletes
+  the file after the job. Values are not secret. See `docs/BUILD_ENV.md`.
+
 ## [7.4.0] — 2026-12-08
 
 ### Added

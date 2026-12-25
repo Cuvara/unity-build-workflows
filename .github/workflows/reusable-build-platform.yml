@@ -322,6 +322,19 @@ on:
         default: ''
         type: string
 
+      build-env:
+        description: |
+          Extra environment variables for the Unity build: newline-separated
+          KEY=VALUE lines. Blank lines and lines starting with # are ignored.
+          Single-line values only; GITHUB_*, RUNNER_*, ACTIONS_*, INPUT_* and
+          the names the toolkit sets itself are rejected.
+          Values are NOT secret: they appear in workflow logs. Use repository
+          secrets for secrets. Delivered to every lane; see docs/BUILD_ENV.md.
+          Empty = none.
+        required: false
+        default: ''
+        type: string
+
       runner-windows-label:
         description: Runner label used for the self-hosted-windows lane.
         required: false
@@ -900,6 +913,25 @@ jobs:
         shell: bash
         run: bash .toolkit/scripts/common/ensure_python.sh
 
+      # The caller's `build-env` input: validated here, then delivered to the
+      # Unity build of every lane. GITHUB_ENV carries it to the native lanes
+      # (the Unity process inherits it); the env file carries it to the Windows
+      # docker lane (`docker run --env-file`) and to the game-ci lanes, whose
+      # container the toolkit cannot pass variables to (the file sits in the
+      # mounted workspace; BuildEnvironmentLoader reads it at editor load).
+      # The input reaches the script through `env:`, never inline in `run:`.
+      # Placed after "Ensure Python (self-hosted)": the script needs python3, which
+      # a self-hosted runner only has from that step on.
+      # docs/BUILD_ENV.md
+      - name: Export build env
+        id: build-env
+        if: ${{ inputs.build-env != '' && steps.ios-guard.outputs.blocked != 'true' }}
+        shell: bash
+        env:
+          BUILD_ENV_INPUT: ${{ inputs.build-env }}
+        run: |
+          python3 .toolkit/scripts/build/export_build_env.py
+
       - name: Unity preflight (provision editor + modules)
         id: unity-preflight
         if: ${{ inputs.build-engine == 'local' && (runner.os == 'Windows' || runner.os == 'macOS') && steps.ios-guard.outputs.blocked != 'true' }}
@@ -1344,6 +1376,10 @@ jobs:
           BUILD_NUMBER:          ${{ inputs.build-number }}
           APP_VERSION:           ${{ inputs.app-version }}
           BUILD_PROFILE:         ${{ inputs.build-profile }}
+          # The caller's build-env, exported by "Export build env" (count 0 or
+          # empty when the input is empty). Host path of the KEY=VALUE file.
+          BUILD_ENV_COUNT:       ${{ steps.build-env.outputs.count }}
+          BUILD_ENV_HOST_FILE:   ${{ steps.build-env.outputs.env-file }}
         run: |
           $ErrorActionPreference = "Stop"
 
@@ -1413,8 +1449,18 @@ jobs:
           # the workspace's build/ (what the upload step takes) even when
           # project-path is a subfolder. Logs go to the workspace root, where
           # the redaction and log-upload steps look on every other lane.
+          # The caller's build-env enters the container as `--env-file`: the
+          # file holds only validated NAME=VALUE lines, and its values never
+          # appear on this command line. Empty when build-env is empty.
+          $envFileArgs = @()
+          if ((-not [string]::IsNullOrEmpty($env:BUILD_ENV_COUNT)) -and ($env:BUILD_ENV_COUNT -ne "0") -and (-not [string]::IsNullOrEmpty($env:BUILD_ENV_HOST_FILE))) {
+            $envFileArgs = @("--env-file", $env:BUILD_ENV_HOST_FILE)
+            Write-Host "build-env: passing $($env:BUILD_ENV_COUNT) variable(s) to the container with --env-file."
+          }
+
           docker run --rm `
             "--shm-size=$shmSize" `
+            @envFileArgs `
             -v "${hostProject}:/project" `
             -v "${workspace}:/workspace" `
             -e GITHUB_WORKSPACE=/workspace `
@@ -1512,6 +1558,17 @@ jobs:
         shell: bash
         run: |
           python3 .toolkit/scripts/common/stop_stale_unity.py --project "${{ inputs.project-path }}" || true
+
+      # The build env file holds the caller's build-env values in plain text;
+      # leave no copy in a persistent self-hosted workspace.
+      - name: Remove build env file
+        if: ${{ always() && inputs.build-env != '' }}
+        shell: bash
+        run: |
+          rm -f -- "${GITHUB_WORKSPACE}/.toolkit-build-env"
+          if [[ -n "${TOOLKIT_BUILD_ENV_FILE:-}" ]]; then
+            rm -f -- "${TOOLKIT_BUILD_ENV_FILE}"
+          fi
 
       # Leaves a persistent self-hosted workspace as the checkout made it.
       - name: Remove toolkit build package
