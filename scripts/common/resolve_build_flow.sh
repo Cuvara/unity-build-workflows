@@ -1075,6 +1075,14 @@ case "${EVENT_NAME}" in
           skipped_platforms+=("iOS: manual-only, not included in 'All'")
         fi
         ;;
+      None)
+        # CI lane: tests and validation only, no player build. unity-pipeline.yml
+        # already compares the input against exactly `None`; match the same
+        # spelling and nothing else. Every build_* flag keeps its initial
+        # "false" (iOS included), so only run-tests, test-mode, addressables
+        # and environment from the dispatch inputs carry through.
+        log_info "platform=None: tests and validation only, no player build"
+        ;;
       "")
         log_error "platform is empty. Choose a platform, a comma-separated list, or All."
         exit 1
