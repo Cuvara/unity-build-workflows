@@ -540,6 +540,53 @@ class TestDispatchAndroid:
 
 
 # ---------------------------------------------------------------------------
+# F9b – workflow_dispatch / IN_PLATFORM=None (tests and validation only)
+# ---------------------------------------------------------------------------
+
+class TestDispatchNone:
+    BASE = {
+        "EVENT_NAME": "workflow_dispatch",
+        "IN_PLATFORM": "None",
+        "IN_ENVIRONMENT": "development",
+        "IN_RUN_TESTS": "true",
+        "IN_TEST_MODE": "All",
+        "IN_BUILD_ADDRESSABLES": "false",
+    }
+
+    def test_none_selects_no_player_platform(self):
+        r = run_flow(self.BASE)
+        assert r.returncode == 0, r.stderr
+        out = parse_outputs(r.stdout)
+        assert_all_builds_false(out, "platform=None dispatch")
+        assert out["run-tests"] == "true"
+
+    def test_none_keeps_build_addressables(self):
+        r = run_flow({**self.BASE, "IN_BUILD_ADDRESSABLES": "true"})
+        assert r.returncode == 0, r.stderr
+        out = parse_outputs(r.stdout)
+        assert out["build-addressables"] == "true"
+        assert_all_builds_false(out, "platform=None dispatch")
+
+    def test_typo_still_fails(self):
+        r = run_flow({**self.BASE, "IN_PLATFORM": "Nonee"})
+        assert r.returncode != 0
+        assert "Unknown platform" in (r.stdout + r.stderr)
+
+    def test_push_develop_with_platform_none_builds_no_player(self):
+        push = {"EVENT_NAME": "push", "REF_NAME": "develop"}
+        with_none = parse_outputs(run_flow({**push, "IN_PLATFORM": "None"}).stdout)
+        with_empty = parse_outputs(run_flow({**push, "IN_PLATFORM": ""}).stdout)
+        # On push the branch decides tests, Addressables and environment;
+        # `platform: None` only removes the player builds (the runner-plan
+        # block zeroes every build flag for None on every event).
+        for key in ["run-tests", "build-addressables", "environment"]:
+            assert with_none.get(key) == with_empty.get(key), key
+        assert any(with_empty.get(key) == "true" for key in ALL_BUILD_PLATFORM_KEYS)
+        for key in ALL_BUILD_PLATFORM_KEYS:
+            assert with_none.get(key) == "false", key
+
+
+# ---------------------------------------------------------------------------
 # F10 – workflow_dispatch / IN_PLATFORM=iOS
 # ---------------------------------------------------------------------------
 

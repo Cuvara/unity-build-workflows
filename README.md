@@ -204,6 +204,7 @@ Current version: **3.0.0** — see [CHANGELOG.md](CHANGELOG.md).
 | [docs/IMAGE_LIFECYCLE.md](docs/IMAGE_LIFECYCLE.md) | Base image, variants, bootstrap, scanning, SBOM, tagging, deprecation |
 | [docs/MIGRATION_V7.md](docs/MIGRATION_V7.md) | Moving off the `unity-build.yml` workflows removed in 7.0.0 |
 | [docs/BUILD_CONFIG.md](docs/BUILD_CONFIG.md) | Every BuildConfig field documented (including full iOS section) |
+| [docs/BUILD_ENV.md](docs/BUILD_ENV.md) | The `build-env` workflow input: pass extra environment variables to the Unity build — format, reserved names, delivery per lane |
 | [docs/ANDROID.md](docs/ANDROID.md) | Android signing, AAB, symbol export via Docker, image bootstrap |
 | [docs/IOS.md](docs/IOS.md) | Full iOS pipeline: Unity → Xcode → archive → IPA → TestFlight |
 | [docs/IOS_SIGNING.md](docs/IOS_SIGNING.md) | Certificate, provisioning profile, ASC key setup |
