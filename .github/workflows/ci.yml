@@ -5,9 +5,9 @@ name: Toolkit CI
 
 on:
   push:
-    branches: [main, develop, staging, 'release-*', 'feature/**']
+    branches: [main, develop, staging, 'release-*', 'release/**', 'feature/**']
   pull_request:
-    branches: [main, develop, staging, 'release-*']
+    branches: [main, develop, staging, 'release-*', 'release/**']
   workflow_dispatch:
 
 concurrency:
