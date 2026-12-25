@@ -10,6 +10,8 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
 
 ## [Unreleased]
 
+## [7.5.0] — 2026-12-25
+
 ### Added
 
 - **`build-env` input: extra environment variables for the Unity build.**
@@ -25,6 +27,7 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
   batch mode only) in `com.company.build-pipeline` for the game-ci lanes, whose
   container only receives a fixed list of names. `Remove build env file` deletes
   the file after the job. Values are not secret. See `docs/BUILD_ENV.md`.
+  `com.company.build-pipeline` is 2.5.0.
 
 ### Fixed
 
