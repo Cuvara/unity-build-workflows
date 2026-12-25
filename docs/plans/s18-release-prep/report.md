@@ -1,4 +1,4 @@
-PASS: PR pending, CI pending
+PASS: https://github.com/Cuvara/unity-build-workflows/pull/424, CI green (Toolkit CI run 51737989973 on e6c89bd: Python tests 2750 passed, 5 skipped, 0 failed)
 
 # Run report - s18-release-prep / ubw (integration)
 
@@ -23,7 +23,7 @@ ubw is not a run-checks.py registry repo (`run-checks.py: --repo <server|client|
 | fast | targeted guard suites | PASS | test_build_env_passthrough + test_workflow_contract + test_static_identifier_scan + test_secret_redaction + test_no_native_unity_invocation: 150 passed. |
 | fast | workflow lint: `bash -n` (CI gate) | PASS | `find scripts docker -name '*.sh'`: 36 files, 0 failed. |
 | fast | workflow lint: actionlint 1.7.7 | PASS | `actionlint .github/workflows/*.yml`: exit 0, 0 findings. |
-| external | repo pytest (Linux CI) | PENDING (delivery) | Run on GitHub Actions in step 4 via `workflow_dispatch` of `ci.yml` on the topic branch. |
+| external | repo pytest (Linux CI) | PASS | Toolkit CI run 51737989973 (workflow_dispatch, e6c89bd): 2750 passed, 5 skipped, 0 failed. |
 
 ## Regressions
 - Full repo suite ran (all tests/, not only owned paths): 2639 passed; 21 failures all present at base.
@@ -52,7 +52,7 @@ Command: `factory-pipeline.py gate C:\Users\duycu\.claude\plans\s18-release-prep
 - Commands the gate printed (ubw): `git push -u origin chore/release/s18-release-prep`; `gh pr create --base origin/release/v7 --head chore/release/s18-release-prep --title 'Release prep: Netcode v0.57.1, unity-build-workflows v7.1.0, stale package compatibility docs' --body-file <report.md>`; `gh pr checks <pr> --watch`
 
 ## PR
-- URL: PENDING
+- URL: https://github.com/Cuvara/unity-build-workflows/pull/424
 - Title: Release prep: Netcode v0.57.1, unity-build-workflows v7.1.0, stale package compatibility docs
 - Base: release/v7   Head: chore/release/s18-release-prep
 
@@ -60,9 +60,16 @@ Command: `factory-pipeline.py gate C:\Users\duycu\.claude\plans\s18-release-prep
 Command: `gh pr checks <pr> --watch`. `ci.yml` has no pull_request trigger for `release/v7`, so the Toolkit CI run is started with `gh workflow run ci.yml --ref chore/release/s18-release-prep`.
 | Check | State | Link |
 |---|---|---|
-| PENDING | | |
+| Shell syntax | pass | https://github.com/Cuvara/unity-build-workflows/actions/runs/51737989973/job/159942042894 |
+| Pipeline invariants | pass (74 passed, 0 violated) | https://github.com/Cuvara/unity-build-workflows/actions/runs/51737989973/job/159942043279 |
+| Workflow lint | pass | https://github.com/Cuvara/unity-build-workflows/actions/runs/51737989973/job/159942043297 |
+| Python tests | pass (2750 passed, 5 skipped, 4 warnings in 261.30s) | https://github.com/Cuvara/unity-build-workflows/actions/runs/51737989973/job/159942043450 |
+| CI Report | pass | https://github.com/Cuvara/unity-build-workflows/actions/runs/51737989973/job/159944218709 |
+| Auto-merge develop to main | skipped (not develop) | https://github.com/Cuvara/unity-build-workflows/actions/runs/51737989973/job/159944220617 |
 
-Final state: PENDING
+Run: https://github.com/Cuvara/unity-build-workflows/actions/runs/51737989973 (workflow_dispatch, head e6c89bd64eb9a13e1097f95a00efa40a10d6a396, conclusion success). `gh pr checks 424` reports no checks, because the PR into release/v7 triggers no workflow. The commit after e6c89bd only fills this report's PR and CI fields.
+
+Final state: green
 
 ## Cost
 - Sessions: 6 (ubw-release-710 task lead, implementer build-env-nits, reviewer, task QA, integration QA, integrator)
