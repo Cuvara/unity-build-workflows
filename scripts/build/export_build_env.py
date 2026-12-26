@@ -195,6 +195,9 @@ def parse_secret_map(text, build_env_pairs=()):
             errors.append((number, "'%s' has an invalid secret name; use letters, "
                                    "digits and '_', not starting with a digit" % name))
             continue
+        if secret_name.upper().startswith("GITHUB_"):
+            errors.append((number, "'%s' references a reserved GitHub secret" % name))
+            continue
         entries.append((number, name, secret_name))
     return entries, errors
 
