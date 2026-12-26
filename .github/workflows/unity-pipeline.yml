@@ -253,8 +253,19 @@ on:
           and lines starting with # are ignored. Single-line values only; GITHUB_*,
           RUNNER_*, ACTIONS_*, INPUT_* and the names the toolkit sets itself are
           rejected. Values are NOT secret: they appear in workflow logs and in
-          the workflow file. Use repository secrets for secrets. See
+          the workflow file. Use build-env-secrets for secrets. See
           docs/BUILD_ENV.md.
+        required: false
+        default: ''
+        type: string
+
+      build-env-secrets:
+        description: |
+          Newline-separated NAME=SECRET_NAME lines mapping a build env variable
+          to the NAME of a caller secret (names only, never values). An unset or
+          empty secret exports the variable as empty (not supplied). The caller
+          must pass the secret with secrets: inherit; see docs/BUILD_ENV.md.
+          Empty = none.
         required: false
         default: ''
         type: string
@@ -1266,13 +1277,9 @@ jobs:
       runner-macos-label:      ${{ needs.resolve-config.outputs.runner-macos-label }}
       runner-linux-label:      ${{ needs.resolve-config.outputs.runner-linux-label }}
       build-env:               ${{ inputs.build-env }}
-    secrets:
-      UNITY_LICENSE:  ${{ secrets.UNITY_LICENSE }}
-      UNITY_EMAIL:    ${{ secrets.UNITY_EMAIL }}
-      UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-      SUBMODULE_SSH_KEY: ${{ secrets.SUBMODULE_SSH_KEY }}
-      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      build-env-secrets:       ${{ inputs.build-env-secrets }}
+    # build-env-secrets resolves caller secrets by name, including custom names.
+    secrets: inherit
 
   # ════════════════════════════════════════════════════════════════════════════
   # STAGE 03 — BUILD ARTIFACTS  (one matrix job, not one job per platform)
@@ -1357,23 +1364,9 @@ jobs:
       # Environment-scoped signing secrets; empty when BUILD_ENVIRONMENT_SECRETS=false or for PRs.
       secrets-environment:     ${{ needs.resolve-config.outputs.secrets-environment }}
       build-env:               ${{ inputs.build-env }}
-    secrets:
-      UNITY_LICENSE:  ${{ secrets.UNITY_LICENSE }}
-      UNITY_EMAIL:    ${{ secrets.UNITY_EMAIL }}
-      UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-      SUBMODULE_SSH_KEY: ${{ secrets.SUBMODULE_SSH_KEY }}
-      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-      IOS_DISTRIBUTION_CERTIFICATE_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_BASE64 }}
-      IOS_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
-      IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
-      FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
-      GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
-      APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-      APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
-      ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
-      ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+      build-env-secrets:       ${{ inputs.build-env-secrets }}
+    # build-env-secrets resolves caller secrets by name, including custom names.
+    secrets: inherit
 
   # ════════════════════════════════════════════════════════════════════════════
   # STAGE 03b — iOS PRODUCTION SIGNING
