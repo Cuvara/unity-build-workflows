@@ -328,8 +328,19 @@ on:
           KEY=VALUE lines. Blank lines and lines starting with # are ignored.
           Single-line values only; GITHUB_*, RUNNER_*, ACTIONS_*, INPUT_* and
           the names the toolkit sets itself are rejected.
-          Values are NOT secret: they appear in workflow logs. Use repository
-          secrets for secrets. Delivered to every lane; see docs/BUILD_ENV.md.
+          Values are NOT secret: they appear in workflow logs. Use build-env-secrets
+          for secrets. Delivered to every lane; see docs/BUILD_ENV.md.
+          Empty = none.
+        required: false
+        default: ''
+        type: string
+
+      build-env-secrets:
+        description: |
+          Newline-separated NAME=SECRET_NAME lines mapping a build env variable
+          to the NAME of a caller secret (names only, never values). An unset or
+          empty secret exports the variable as empty (not supplied). The caller
+          must pass the secret with secrets: inherit; see docs/BUILD_ENV.md.
           Empty = none.
         required: false
         default: ''
@@ -909,31 +920,36 @@ jobs:
       # running each candidate, install it per-user when missing, and put it —
       # plus a `python3` wrapper on Windows — on PATH for the following steps.
       # Runs on a Windows/macOS runner for the local lane, and also for any engine
-      # when `build-env` is set: the Windows docker lane has no other python3, and
+      # when `build-env` or `build-env-secrets` is set: the Windows docker lane has no other python3, and
       # "Export build env" below needs one.
       - name: Ensure Python (self-hosted)
-        if: ${{ (inputs.build-engine == 'local' || inputs.build-env != '') && (runner.os == 'Windows' || runner.os == 'macOS') && steps.ios-guard.outputs.blocked != 'true' }}
+        if: ${{ (inputs.build-engine == 'local' || inputs.build-env != '' || inputs.build-env-secrets != '') && (runner.os == 'Windows' || runner.os == 'macOS') && steps.ios-guard.outputs.blocked != 'true' }}
         shell: bash
         run: bash .toolkit/scripts/common/ensure_python.sh
 
-      # The caller's `build-env` input: validated here, then delivered to the
-      # Unity build of every lane. GITHUB_ENV carries it to the native lanes
-      # (the Unity process inherits it); the env file carries it to the Windows
-      # docker lane (`docker run --env-file`) and to the game-ci lanes, whose
+      # The caller's `build-env` and `build-env-secrets` inputs are validated here,
+      # then delivered to every Unity build lane. GITHUB_ENV carries them to the
+      # native lanes (the Unity process inherits them); the env file carries them
+      # to the Windows docker lane (`docker run --env-file`) and game-ci lanes, whose
       # container the toolkit cannot pass variables to (the file sits in the
       # mounted workspace; BuildEnvironmentLoader reads it at editor load).
-      # The input reaches the script through `env:`, never inline in `run:`.
+      # The inputs reach the script through `env:`, never inline in `run:`.
+      # Secrets are resolved by name inside the script and masked with
+      # ::add-mask:: before any output. The secrets JSON lives only in this
+      # step's env, never in run:.
       # Placed after "Ensure Python (self-hosted)": the script needs python3. That
-      # step runs on Windows/macOS runners whenever build-env is set, whatever the
-      # engine, so python3 is ensured there. Linux runners (docker lane) already
-      # ship python3.
+      # step runs on Windows/macOS runners whenever build-env or build-env-secrets
+      # is set, whatever the engine, so python3 is ensured there. Linux runners
+      # (docker lane) already ship python3.
       # docs/BUILD_ENV.md
       - name: Export build env
         id: build-env
-        if: ${{ inputs.build-env != '' && steps.ios-guard.outputs.blocked != 'true' }}
+        if: ${{ (inputs.build-env != '' || inputs.build-env-secrets != '') && steps.ios-guard.outputs.blocked != 'true' }}
         shell: bash
         env:
           BUILD_ENV_INPUT: ${{ inputs.build-env }}
+          BUILD_ENV_SECRETS_MAP: ${{ inputs.build-env-secrets }}
+          BUILD_ENV_SECRET_VALUES: ${{ toJSON(secrets) }}
         run: |
           python3 .toolkit/scripts/build/export_build_env.py
 
@@ -1381,8 +1397,9 @@ jobs:
           BUILD_NUMBER:          ${{ inputs.build-number }}
           APP_VERSION:           ${{ inputs.app-version }}
           BUILD_PROFILE:         ${{ inputs.build-profile }}
-          # The caller's build-env, exported by "Export build env" (count 0 or
-          # empty when the input is empty). Host path of the KEY=VALUE file.
+          # The caller's build-env and build-env-secrets, exported by "Export
+          # build env" (count 0 or empty when both inputs are empty). Host path
+          # of the KEY=VALUE file.
           BUILD_ENV_COUNT:       ${{ steps.build-env.outputs.count }}
           BUILD_ENV_HOST_FILE:   ${{ steps.build-env.outputs.env-file }}
         run: |
@@ -1564,10 +1581,10 @@ jobs:
         run: |
           python3 .toolkit/scripts/common/stop_stale_unity.py --project "${{ inputs.project-path }}" || true
 
-      # The build env file holds the caller's build-env values in plain text;
+      # The build env file holds build-env and resolved secret values in plain text;
       # leave no copy in a persistent self-hosted workspace.
       - name: Remove build env file
-        if: ${{ always() && inputs.build-env != '' }}
+        if: ${{ always() && (inputs.build-env != '' || inputs.build-env-secrets != '') }}
         shell: bash
         run: |
           rm -f -- "${GITHUB_WORKSPACE}/.toolkit-build-env"
