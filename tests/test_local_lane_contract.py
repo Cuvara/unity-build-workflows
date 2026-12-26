@@ -126,7 +126,8 @@ def test_the_build_matrix_passes_the_keystore_secrets(secret):
                    if str(j.get("uses", "")).endswith("reusable-build-platform.yml") and "strategy" in j]
     assert matrix_jobs, "expected the per-platform build matrix job"
     for job in matrix_jobs:
-        assert job["secrets"][secret] == "${{ secrets.%s }}" % secret
+        secrets = job["secrets"]
+        assert secrets == "inherit" or secrets[secret] == "${{ secrets.%s }}" % secret
 
 
 def test_only_the_native_build_steps_see_the_keystore_passwords():

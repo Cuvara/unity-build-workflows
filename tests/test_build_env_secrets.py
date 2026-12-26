@@ -114,6 +114,15 @@ class TestParser:
         if secret_name:
             assert secret_name not in errors[0][1]
 
+    @pytest.mark.parametrize("secret_name", [
+        "GITHUB_TOKEN", "github_token", "GiThUb_ToKeN", "GITHUB_OTHER_SECRET",
+    ])
+    def test_reserved_github_secret_name_is_never_echoed(self, secret_name):
+        entries, errors = export_build_env.parse_secret_map("\nCLIENT_KEY=%s" % secret_name)
+        assert entries == []
+        assert errors == [(2, "'CLIENT_KEY' references a reserved GitHub secret")]
+        assert secret_name not in errors[0][1]
+
     @pytest.mark.parametrize("name", sorted(export_build_env.RESERVED_NAMES) + [
         "GITHUB_X", "RUNNER_X", "ACTIONS_X", "INPUT_X", "unity_password", "github_x",
     ])
@@ -234,6 +243,23 @@ class TestExports:
 
 
 class TestErrorsAndMasking:
+
+    @pytest.mark.parametrize("secret_name", [
+        "GITHUB_TOKEN", "github_token", "GiThUb_Other_Secret",
+    ])
+    def test_github_secrets_are_masked_then_rejected_without_exports(self, run_main, secret_name):
+        result, captured, paths = run_main(
+            "ALLOWED=SERVER_KEY\nCLIENT_KEY=%s" % secret_name,
+            {"SERVER_KEY": SECRET_VALUE, secret_name.lower(): SECOND_VALUE})
+        assert result == 1
+        lines = captured.out.splitlines()
+        assert lines[:2] == ["::add-mask::%s" % SECRET_VALUE, "::add-mask::%s" % SECOND_VALUE]
+        assert lines[2] == ("::error title=Invalid build-env-secrets::line 2: "
+                            "'CLIENT_KEY' references a reserved GitHub secret")
+        assert not any(line.startswith("::add-mask::") for line in lines[2:])
+        assert secret_name not in captured.out + captured.err
+        assert_values_only_in_masks(captured, SECRET_VALUE, SECOND_VALUE)
+        assert_no_exports(paths)
 
     def test_all_masks_precede_success_output(self, run_main):
         result, captured, _ = run_main(
