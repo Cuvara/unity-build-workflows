@@ -8,6 +8,29 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
 
 ---
 
+## [7.6.0] — 2026-12-26
+
+### Added
+
+- **`build-env-secrets` input: caller secrets in the Unity build env.**
+  `unity-pipeline.yml` and `reusable-build-platform.yml` take an optional
+  `build-env-secrets` string (default empty, so existing callers are unchanged):
+  newline-separated `NAME=SECRET_NAME` lines, names only and never values,
+  `#` comments and blank lines ignored. GitHub Actions does not allow the
+  `secrets` context in `with:`, so the input carries the secret's name and the
+  `Export build env` step resolves it from `toJSON(secrets)` in
+  `scripts/build/export_build_env.py`. `unity-pipeline.yml` now passes
+  `secrets: inherit` to its `reusable-build-platform.yml` calls, and a caller
+  uses `secrets: inherit` too. Every non-empty value is masked with
+  `::add-mask::` before any other output. A secret that is unset or empty is
+  exported as an empty variable, which means "not supplied" and is not an error.
+  Names follow the `build-env` rules and may not repeat a `build-env` name.
+  Delivery is the same as `build-env` (`$GITHUB_ENV`, `docker --env-file`, the
+  `.toolkit-build-env` file, removed after the job); logs show names and
+  supplied / not supplied only. Documents that builds carrying secrets should
+  keep artifacts 7 days or less via `ARTIFACT_RETENTION_DAYS`; no default
+  changes. See `docs/BUILD_ENV.md`, "Secrets in the build env".
+
 ## [Unreleased]
 
 ### Added
