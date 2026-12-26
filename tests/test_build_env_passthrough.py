@@ -329,13 +329,13 @@ class TestWorkflowContract:
         assert "runner.os == 'Windows'" in condition
         assert "runner.os == 'macOS'" in condition
         assert "ios-guard.outputs.blocked != 'true'" in condition
-        # The two engine/env terms are alternatives, not both required.
-        assert "(inputs.build-engine == 'local' || inputs.build-env != '')" in condition
+        # The engine and env terms are alternatives, not all required.
+        assert "(inputs.build-engine == 'local' || inputs.build-env != '' || inputs.build-env-secrets != '')" in condition
 
     def test_export_step_comment_matches_the_python_step(self):
         text = (WORKFLOWS / "reusable-build-platform.yml").read_text(encoding="utf-8")
         anchor = text.index("- name: Export build env")
-        comment = text[text.rindex("# The caller's `build-env` input", 0, anchor):anchor]
+        comment = text[text.rindex("# The caller's `build-env`", 0, anchor):anchor]
         assert "whatever the" in comment and "engine" in comment
         assert "only has from that step on" not in comment
 
