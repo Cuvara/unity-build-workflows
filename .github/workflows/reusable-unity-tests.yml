@@ -510,30 +510,46 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
-          passed=0; failed=0; found=false
+          passed=0; failed=0; found=false; parse_error=false
           files=$(find test-results -type f -name '*.xml' 2>/dev/null || true)
           if [ -z "${files}" ]; then
-            echo "::warning::No NUnit XML result files found in test-results/"
+            echo "::error::No NUnit XML result files found in test-results/"
           else
             found=true
             while IFS= read -r f; do
               [ -z "${f}" ] && continue
-              # NUnit3 root <test-run ... passed="P" failed="F" total="T" ...> is the
-              # first element carrying these attributes.
-              p=$(grep -oE 'passed="[0-9]+"' "${f}" | head -1 | grep -oE '[0-9]+' || echo 0)
-              fl=$(grep -oE 'failed="[0-9]+"' "${f}" | head -1 | grep -oE '[0-9]+' || echo 0)
-              p=${p:-0}; fl=${fl:-0}
-              passed=$((passed + p))
-              failed=$((failed + fl))
-              echo "${f}: passed=${p} failed=${fl}"
+              # Read only the NUnit3 root. No head/pipeline: under pipefail,
+              # head can SIGPIPE grep on large XML and corrupt numeric fallbacks.
+              if ! root=$(grep -m1 -oE '<test-run[[:space:]][^>]*>' "${f}"); then
+                echo "::error::${f}: missing or truncated NUnit3 <test-run> root."
+                parse_error=true
+                continue
+              fi
+              p=''; fl=''; total=''
+              passed_re='[[:space:]]passed="([0-9]+)"'
+              failed_re='[[:space:]]failed="([0-9]+)"'
+              total_re='[[:space:]]total="([0-9]+)"'
+              [[ ${root} =~ ${passed_re} ]] && p=${BASH_REMATCH[1]}
+              [[ ${root} =~ ${failed_re} ]] && fl=${BASH_REMATCH[1]}
+              [[ ${root} =~ ${total_re} ]] && total=${BASH_REMATCH[1]}
+              if [[ -z ${p} || -z ${fl} || -z ${total} ]]; then
+                echo "::error::${f}: missing or invalid NUnit3 total/passed/failed attributes."
+                parse_error=true
+                continue
+              fi
+              passed=$((passed + 10#${p}))
+              failed=$((failed + 10#${fl}))
+              echo "${f}: total=${total} passed=${p} failed=${fl}"
             done <<< "${files}"
           fi
           {
             echo "tests-passed=${passed}"
             echo "tests-failed=${failed}"
             echo "results-found=${found}"
+            echo "parse-error=${parse_error}"
           } >> "${GITHUB_OUTPUT}"
           echo "Total — passed: ${passed}, failed: ${failed}"
+          [[ ${parse_error} == false && ${found} == true && ${failed} -eq 0 ]]
 
       # ── 6. Upload test results artifact ───────────────────────────────────────
       # Artifact name matches the convention in EXPLICIT_PLATFORM_FLOW_SPEC.md §4.
@@ -556,11 +572,17 @@ jobs:
           # raw exit code (game-ci returns non-zero for a mode with no tests).
           FAILED="${{ steps.parse-results.outputs.tests-failed }}"
           FOUND="${{ steps.parse-results.outputs.results-found }}"
-          FAILED="${FAILED:-0}"
-          if [ "${FOUND}" != "true" ]; then
+          PARSE_ERROR="${{ steps.parse-results.outputs.parse-error }}"
+          if [[ ${PARSE_ERROR} == true ]]; then
+            RESULT="failure"
+            echo "::error::Test result XML could not be parsed."
+          elif [ "${FOUND}" != "true" ]; then
             RESULT="failure"
             echo "::error::No test result files were produced (runner/activation error)."
-          elif [ "${FAILED}" -gt 0 ]; then
+          elif [[ ! ${FAILED} =~ ^[0-9]+$ ]]; then
+            RESULT="failure"
+            echo "::error::Invalid failed test count: ${FAILED}"
+          elif (( 10#${FAILED} > 0 )); then
             RESULT="failure"
             echo "::error::${FAILED} test(s) failed."
           else

@@ -333,7 +333,9 @@ jobs:
          windows lane:  Unity.exe -batchmode -runTests -testPlatform <mode>
       5. Upload test results:
          name: unity-tests-<test-mode>   ← NUnit XML + Editor.log
-      6. Parse results → set tests-passed / tests-failed outputs
+      6. Parse results → read the root <test-run> of each NUnit XML, set
+         tests-passed / tests-failed outputs; fail on parse error,
+         missing results or failed > 0
       7. Set result output
 ```
 
