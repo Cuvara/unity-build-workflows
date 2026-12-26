@@ -8,6 +8,8 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
 
 ---
 
+## [Unreleased]
+
 ## [7.6.0] — 2026-12-26
 
 ### Added
@@ -30,8 +32,6 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
   supplied / not supplied only. Documents that builds carrying secrets should
   keep artifacts 7 days or less via `ARTIFACT_RETENTION_DAYS`; no default
   changes. See `docs/BUILD_ENV.md`, "Secrets in the build env".
-
-## [Unreleased]
 
 ### Fixed
 
