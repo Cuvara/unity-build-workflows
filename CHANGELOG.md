@@ -8,6 +8,22 @@ The public API is the set of reusable workflow inputs/outputs documented in [doc
 
 ---
 
+## [7.6.1] — 2026-12-27
+
+### Fixed
+
+- **Unity tests: EditMode failures no longer reported as success.**
+  The `Parse test results` step of `reusable-unity-tests.yml` summed NUnit counts with
+  `grep -oE 'passed="N"' file | head -1 | grep ... || echo 0` under `pipefail`. On a large
+  result file `head -1` closed the pipe early, `grep` died with SIGPIPE, `|| echo 0` appended
+  a second line, the arithmetic failed and the EditMode counts were dropped, so the job
+  reported success although EditMode had failed tests and Unity exited with code 2. The step
+  now reads only the root `<test-run>` element of each result file with `grep -m1` (no pipe),
+  parses `total` / `passed` / `failed` with a bash regex, and treats a missing or malformed
+  result file as a parse error (new step output `parse-error`). The parse step and the job
+  fail on a parse error, on no result files, or when `failed` is greater than 0.
+  Consumers: a suite that was green may turn red if it really has failing tests.
+
 ## [7.6.0] — 2026-12-26
 
 ### Added
